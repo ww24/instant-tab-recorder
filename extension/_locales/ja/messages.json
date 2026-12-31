@@ -468,6 +468,12 @@
     "recordListTitleCanceled": {
         "message": "キャンセルされた録画"
     },
+    "recordListInterrupted": {
+        "message": "中断"
+    },
+    "recordListTitleInterrupted": {
+        "message": "中断された録画"
+    },
     "recordListRecordingFailed": {
         "message": "録画に失敗しました"
     },

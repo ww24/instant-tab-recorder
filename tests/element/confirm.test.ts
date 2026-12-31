@@ -14,6 +14,7 @@ function makeRecord(overrides: Partial<RecordEntry> = {}): RecordEntry {
         selected: false,
         isRecording: false,
         isCanceled: false,
+        isInterrupted: false,
         subFiles: [],
         subFilesSize: 0,
         ...overrides,

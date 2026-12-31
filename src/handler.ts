@@ -181,9 +181,9 @@ export async function handleApiRequest(
                         // is recording AND this record's timestamp matches startAtMs.
                         const isActiveRecording = isDbRecording && state.isRecording && state.startAtMs === r.recordedAt
 
-                        // Downgrade stale 'recording' entries that are not the active one
+                        // Downgrade stale 'recording' entries that are not the active one to 'interrupted'
                         if (isDbRecording && !isActiveRecording) {
-                            status = 'canceled'
+                            status = 'interrupted'
                             r.status = status
                             staleRecords.push(r)
                         }

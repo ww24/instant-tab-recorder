@@ -37,6 +37,7 @@ export interface RecordEntry {
     recordedAt?: Date
     isRecording: boolean
     isCanceled: boolean
+    isInterrupted: boolean
     durationMs?: number | null
     subFiles: SubFileInfo[] // Related audio separation files from IndexedDB
     subFilesSize: number // Total size of sub-files in bytes
@@ -105,7 +106,8 @@ export class RecordList extends LitElement {
         .recording {
             color: var(--theme-recording, #d93025);
         }
-        .canceled {
+        .canceled,
+        .interrupted {
             color: var(--theme-text-secondary, #3f4948);
         }
         .elapsed-time {
@@ -531,10 +533,17 @@ export class RecordList extends LitElement {
                                   </div>`
                                 : ''
                         }
+                        ${
+                            record.isInterrupted
+                                ? html`<div class="meta interrupted" title=${t('recordListTitleInterrupted')}>
+                                      <md-icon>error</md-icon> ${t('recordListInterrupted')}
+                                  </div>`
+                                : ''
+                        }
                     </div>
                     <md-filled-icon-button
                         slot="end"
-                        ?disabled=${record.isRecording || record.isCanceled}
+                        ?disabled=${record.isRecording || record.isCanceled || record.isInterrupted}
                         @click=${this.playRecord(record)}>
                         <md-icon>play_arrow</md-icon>
                     </md-filled-icon-button>
@@ -640,6 +649,7 @@ export class RecordList extends LitElement {
             recordedAt: meta.recordedAt != null ? new Date(meta.recordedAt) : undefined,
             isRecording: meta.isRecording ?? false,
             isCanceled: meta.status === 'canceled',
+            isInterrupted: meta.status === 'interrupted',
             durationMs: meta.durationMs,
             subFiles: meta.subFiles ?? [],
             subFilesSize: meta.subFilesSize ?? 0,

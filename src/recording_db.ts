@@ -37,8 +37,8 @@ export interface RecordingRecord {
     mimeType: string
     /** Display title (initially same as mainFilePath, can be renamed later) */
     title: string
-    /** "recording" while in progress, "completed" when done, "canceled" if recording was interrupted */
-    status: 'recording' | 'completed' | 'canceled'
+    /** "recording" while in progress, "completed" when done, "canceled" if explicitly canceled, "interrupted" if recording ended unexpectedly */
+    status: 'recording' | 'completed' | 'canceled' | 'interrupted'
     /** Duration in ms, null while recording or pending migration */
     durationMs: number | null
     /** Main file size in bytes (0 while recording) */
@@ -148,16 +148,28 @@ export class RecordingDB {
         })
     }
 
-    /**
-     * Find the most recent record with status "recording" and mark it as "canceled".
-     * Used to clean up stale records from interrupted recordings.
-     */
-    async markStaleRecordingAsCanceled(): Promise<void> {
+    private async markStaleRecordingAs(status: 'canceled' | 'interrupted'): Promise<void> {
         const records = await this.list('desc')
         const stale = records.find(r => r.status === 'recording')
         if (stale == null) return
-        stale.status = 'canceled'
+        stale.status = status
         await this.put(stale)
+    }
+
+    /**
+     * Find the most recent record with status "recording" and mark it as "canceled".
+     * Used when a recording is explicitly canceled.
+     */
+    async markStaleRecordingAsCanceled(): Promise<void> {
+        await this.markStaleRecordingAs('canceled')
+    }
+
+    /**
+     * Find the most recent record with status "recording" and mark it as "interrupted".
+     * Used to clean up stale records from recordings that ended unexpectedly.
+     */
+    async markStaleRecordingAsInterrupted(): Promise<void> {
+        await this.markStaleRecordingAs('interrupted')
     }
 
     /**

@@ -159,11 +159,11 @@ export class OffscreenHandler {
 
         this.deps.setLocationHash('recording')
 
-        // Mark any leftover "recording" status record as "canceled"
+        // Mark any leftover "recording" status record as "interrupted"
         try {
-            await this.deps.recordingDB.markStaleRecordingAsCanceled()
+            await this.deps.recordingDB.markStaleRecordingAsInterrupted()
         } catch (e) {
-            console.error('Failed to mark stale recording as canceled:', e)
+            console.error('Failed to mark stale recording as interrupted:', e)
             this.deps.sendException(e, { exceptionSource: 'offscreen.startRecording.markStaleCanceled' })
         }
 

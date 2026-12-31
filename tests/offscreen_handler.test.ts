@@ -67,6 +67,7 @@ function createMockRecordingDB(): RecordingDB {
         delete: vi.fn().mockResolvedValue(undefined),
         count: vi.fn().mockResolvedValue(0),
         markStaleRecordingAsCanceled: vi.fn().mockResolvedValue(undefined),
+        markStaleRecordingAsInterrupted: vi.fn().mockResolvedValue(undefined),
         needsMigration: vi.fn().mockResolvedValue({ needed: false }),
         migrateFromOPFS: vi.fn().mockResolvedValue(0),
         deleteDatabase: vi.fn().mockResolvedValue(undefined),
@@ -289,7 +290,7 @@ describe('start-recording', () => {
             )
         }
     })
-    it('calls markStaleRecordingAsCanceled before writing new record', async () => {
+    it('calls markStaleRecordingAsInterrupted before writing new record', async () => {
         const deps = createMockDeps()
         const handler = new OffscreenHandler(deps)
         await handler.handleMessage({
@@ -297,9 +298,9 @@ describe('start-recording', () => {
             data: { tabSize: { width: 1920, height: 1080 }, streamId: 'stream-1' },
             trigger: 'action-icon',
         })
-        expect(deps.recordingDB.markStaleRecordingAsCanceled).toHaveBeenCalled()
-        // markStaleRecordingAsCanceled should be called before put
-        const markOrder = (deps.recordingDB.markStaleRecordingAsCanceled as ReturnType<typeof vi.fn>).mock
+        expect(deps.recordingDB.markStaleRecordingAsInterrupted).toHaveBeenCalled()
+        // markStaleRecordingAsInterrupted should be called before put
+        const markOrder = (deps.recordingDB.markStaleRecordingAsInterrupted as ReturnType<typeof vi.fn>).mock
             .invocationCallOrder[0]
         const putOrder = (deps.recordingDB.put as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]
         expect(markOrder).toBeLessThan(putOrder)
@@ -516,8 +517,9 @@ describe('cancel-recording', () => {
             trigger: 'action-icon',
         })
         await handler.handleMessage({ type: 'cancel-recording' })
-        // markStaleRecordingAsCanceled is called (once from start, once from cancel)
-        expect(deps.recordingDB.markStaleRecordingAsCanceled).toHaveBeenCalledTimes(2)
+        // start-recording calls markStaleRecordingAsInterrupted once, cancel calls markStaleRecordingAsCanceled once
+        expect(deps.recordingDB.markStaleRecordingAsInterrupted).toHaveBeenCalledTimes(1)
+        expect(deps.recordingDB.markStaleRecordingAsCanceled).toHaveBeenCalledTimes(1)
         // delete should NOT be called
         expect(deps.recordingDB.delete).not.toHaveBeenCalled()
     })

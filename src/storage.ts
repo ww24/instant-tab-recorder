@@ -20,7 +20,7 @@ export interface RecordingMetadata {
     isRecording?: boolean
     isTemporary: boolean
     durationMs?: number | null
-    status?: 'recording' | 'completed' | 'canceled'
+    status?: 'recording' | 'completed' | 'canceled' | 'interrupted'
     subFiles?: SubFileInfo[]
     subFilesSize?: number
     /** Thumbnail file name for API fetch, present only when thumbnail exists (e.g. "video-1234-thumbnail.webp") */

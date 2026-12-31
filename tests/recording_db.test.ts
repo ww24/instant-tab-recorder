@@ -359,3 +359,56 @@ describe('RecordingDB.markStaleRecordingAsCanceled', () => {
         expect(putSpy).toHaveBeenCalledWith(expect.objectContaining({ recordedAt: 300, status: 'canceled' }))
     })
 })
+
+// ---------------------------------------------------------------------------
+// markStaleRecordingAsInterrupted
+// ---------------------------------------------------------------------------
+
+describe('RecordingDB.markStaleRecordingAsInterrupted', () => {
+    let db: RecordingDB
+    let putSpy: ReturnType<typeof vi.spyOn>
+
+    beforeEach(() => {
+        db = new RecordingDB()
+        putSpy = vi.spyOn(db, 'put').mockResolvedValue(undefined)
+    })
+
+    it('marks the most recent "recording" record as "interrupted"', async () => {
+        vi.spyOn(db, 'list').mockResolvedValue([
+            makeRecord({ recordedAt: 200, status: 'recording' }),
+            makeRecord({ recordedAt: 100, status: 'completed' }),
+        ])
+
+        await db.markStaleRecordingAsInterrupted()
+        expect(putSpy).toHaveBeenCalledWith(expect.objectContaining({ recordedAt: 200, status: 'interrupted' }))
+    })
+
+    it('does nothing when no record has status "recording"', async () => {
+        vi.spyOn(db, 'list').mockResolvedValue([
+            makeRecord({ recordedAt: 200, status: 'completed' }),
+            makeRecord({ recordedAt: 100, status: 'interrupted' }),
+        ])
+
+        await db.markStaleRecordingAsInterrupted()
+        expect(putSpy).not.toHaveBeenCalled()
+    })
+
+    it('does nothing when list is empty', async () => {
+        vi.spyOn(db, 'list').mockResolvedValue([])
+
+        await db.markStaleRecordingAsInterrupted()
+        expect(putSpy).not.toHaveBeenCalled()
+    })
+
+    it('only marks the first (most recent in desc order) stale recording', async () => {
+        vi.spyOn(db, 'list').mockResolvedValue([
+            makeRecord({ recordedAt: 300, status: 'recording' }),
+            makeRecord({ recordedAt: 200, status: 'recording' }),
+            makeRecord({ recordedAt: 100, status: 'completed' }),
+        ])
+
+        await db.markStaleRecordingAsInterrupted()
+        expect(putSpy).toHaveBeenCalledTimes(1)
+        expect(putSpy).toHaveBeenCalledWith(expect.objectContaining({ recordedAt: 300, status: 'interrupted' }))
+    })
+})

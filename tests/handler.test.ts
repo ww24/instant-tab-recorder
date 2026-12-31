@@ -370,7 +370,7 @@ describe('handleApiRequest – recordings-list', () => {
         expect(res.status).toBe(405)
     })
 
-    it('should fix stale recording status to canceled when not recording', async () => {
+    it('should fix stale recording status to interrupted when not recording', async () => {
         const staleRecord: RecordingRecord = {
             recordedAt: 10,
             mainFilePath: 'video-10.webm',
@@ -393,10 +393,10 @@ describe('handleApiRequest – recordings-list', () => {
 
         expect(res.status).toBe(200)
         const body = await res.json()
-        expect(body[0].status).toBe('canceled')
+        expect(body[0].status).toBe('interrupted')
         expect(body[0].isRecording).toBe(false)
         await flushStalePersist()
-        expect(putMock).toHaveBeenCalledWith(expect.objectContaining({ recordedAt: 10, status: 'canceled' }))
+        expect(putMock).toHaveBeenCalledWith(expect.objectContaining({ recordedAt: 10, status: 'interrupted' }))
     })
 
     it('should not fix recording status when actually recording', async () => {
@@ -454,9 +454,9 @@ describe('handleApiRequest – recordings-list', () => {
         expect(res.status).toBe(200)
         const body = await res.json()
 
-        // record 5 should be canceled (stale)
+        // record 5 should be interrupted (stale)
         const stale = body.find((r: { path: string }) => r.path === 'video-5.webm')
-        expect(stale.status).toBe('canceled')
+        expect(stale.status).toBe('interrupted')
         expect(stale.isRecording).toBe(false)
 
         // record 10 should remain active
@@ -467,7 +467,7 @@ describe('handleApiRequest – recordings-list', () => {
         // only stale record should have been persisted
         await flushStalePersist()
         expect(putMock).toHaveBeenCalledTimes(1)
-        expect(putMock).toHaveBeenCalledWith(expect.objectContaining({ recordedAt: 5, status: 'canceled' }))
+        expect(putMock).toHaveBeenCalledWith(expect.objectContaining({ recordedAt: 5, status: 'interrupted' }))
     })
 })
 

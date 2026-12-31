@@ -625,6 +625,14 @@
         "message": "canceled recording",
         "description": "Tooltip for canceled recording status"
     },
+    "recordListInterrupted": {
+        "message": "Interrupted",
+        "description": "Status label for interrupted recording"
+    },
+    "recordListTitleInterrupted": {
+        "message": "interrupted recording",
+        "description": "Tooltip for interrupted recording status"
+    },
     "recordListRecordingFailed": {
         "message": "Recording Failed",
         "description": "Alert headline when recording fails"
