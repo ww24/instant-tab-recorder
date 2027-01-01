@@ -618,12 +618,12 @@
         "description": "Tooltip for timer stop time"
     },
     "recordListCanceled": {
-        "message": "Canceled",
-        "description": "Status label for canceled recording"
+        "message": "Interrupted",
+        "description": "Status label for interrupted recording"
     },
     "recordListTitleCanceled": {
-        "message": "canceled recording",
-        "description": "Tooltip for canceled recording status"
+        "message": "interrupted recording",
+        "description": "Tooltip for interrupted recording status"
     },
     "recordListRecordingFailed": {
         "message": "Recording Failed",
