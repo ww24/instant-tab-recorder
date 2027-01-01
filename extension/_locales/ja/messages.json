@@ -463,10 +463,10 @@
         "message": "タイマー停止時刻"
     },
     "recordListCanceled": {
-        "message": "キャンセル"
+        "message": "中断"
     },
     "recordListTitleCanceled": {
-        "message": "キャンセルされた録画"
+        "message": "中断された録画"
     },
     "recordListRecordingFailed": {
         "message": "録画に失敗しました"

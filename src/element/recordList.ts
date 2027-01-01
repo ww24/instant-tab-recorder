@@ -527,7 +527,7 @@ export class RecordList extends LitElement {
                         ${
                             record.isCanceled
                                 ? html`<div class="meta canceled" title=${t('recordListTitleCanceled')}>
-                                      <md-icon>cancel</md-icon> ${t('recordListCanceled')}
+                                      <md-icon>error</md-icon> ${t('recordListCanceled')}
                                   </div>`
                                 : ''
                         }
