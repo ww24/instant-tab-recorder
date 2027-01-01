@@ -17,6 +17,124 @@ defaults:
     shell: bash
 
 jobs:
+  autofix:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      has_changes: ${{ steps.check-diff.outputs.has_changes }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Use Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: "package.json"
+      - name: Cache node modules
+        id: cache-npm
+        uses: actions/cache@v6.1.0
+        env:
+          cache-name: cache-node-modules
+        with:
+          # npm cache files are stored in `~/.npm` on Linux/macOS
+          path: ~/.npm
+          key: ${{ runner.os }}-build-${{ env.cache-name }}-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-build-${{ env.cache-name }}-
+            ${{ runner.os }}-build-
+            ${{ runner.os }}-
+      - name: install dependencies
+        run: npm ci
+      - name: format
+        run: npm run fmt
+      - name: Check for changes and create patch
+        id: check-diff
+        run: |
+          if git diff --quiet; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          else
+            git diff --binary --no-ext-diff -- docs scripts src tests ':(top)*.ts' > autofix.patch
+            if [ -s autofix.patch ]; then
+              echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - name: Upload autofix patch
+        if: steps.check-diff.outputs.has_changes == 'true'
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: autofix-patch
+          path: autofix.patch
+          retention-days: 1
+          if-no-files-found: error
+
+  autofix-commit:
+    needs: [autofix]
+    if: needs.autofix.outputs.has_changes == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Download autofix patch
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: autofix-patch
+          path: ${{ runner.temp }}/autofix
+      - name: Validate and apply patch
+        run: |
+          PATCH_FILE="${RUNNER_TEMP}/autofix/autofix.patch"
+          git apply --check --index "$PATCH_FILE"
+          git apply --index "$PATCH_FILE"
+          # Only allow in-place modifications to regular files under oxfmt target paths
+          while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+            read -r old_mode new_mode _old_sha _new_sha status <<< "$meta"
+            old_mode="${old_mode#:}"
+            if [ "$status" != "M" ] || [ "$old_mode" != "$new_mode" ] || { [ "$new_mode" != "100644" ] && [ "$new_mode" != "100755" ]; }; then
+              echo "Disallowed change in autofix patch: $status $old_mode->$new_mode $path" >&2
+              exit 1
+            fi
+            case "$path" in
+              docs/*|scripts/*|src/*|tests/*) ;;
+              */*)
+                echo "Disallowed path in autofix patch: $path" >&2
+                exit 1
+                ;;
+              *.ts) ;;
+              *)
+                echo "Disallowed path in autofix patch: $path" >&2
+                exit 1
+                ;;
+            esac
+          done < <(git diff --cached --raw -z)
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v3.5.0
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Commit and push autofix
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
+          git -c core.hooksPath=/dev/null commit --no-verify -m "chore: autofix formatting"
+          git push --force-with-lease="refs/heads/${HEAD_REF}:${HEAD_SHA}" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${HEAD_REF}"
+
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
