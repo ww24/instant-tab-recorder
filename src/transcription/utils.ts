@@ -5,14 +5,12 @@
  */
 export function cleanTranscriptionText(rawText: string): string {
     if (!rawText) return ''
-    return (
-        rawText
-            .replace(/\uFFFD/g, '') // Remove Unicode replacement characters
-            // eslint-disable-next-line no-control-regex
-            .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, '') // Remove control characters except \t, \n, \r
-            .replace(/[ \t]+/g, ' ') // Normalize spaces/tabs
-            .trim()
-    )
+    return rawText
+        .replace(/\uFFFD/g, '') // Remove Unicode replacement characters
+        // eslint-disable-next-line no-control-regex
+        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, '') // Remove control characters except \t, \n, \r
+        .replace(/[ \t]+/g, ' ') // Normalize spaces/tabs
+        .trim()
 }
 
 const pad = (n: number) => n.toString().padStart(2, '0')

@@ -35,13 +35,7 @@ export class Player extends LitElement {
             overflow: hidden;
             background-color: #000;
             color: #fff;
-            font-family:
-                system-ui,
-                -apple-system,
-                BlinkMacSystemFont,
-                'Segoe UI',
-                Roboto,
-                sans-serif;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         }
 
         .layout-simple {
