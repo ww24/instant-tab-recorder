@@ -12,6 +12,7 @@ import type {
 import type { RecordingConfig, RecordingResult } from './recorder'
 import type { Event, ExceptionMetadata } from './sentry_event'
 import type { RecordingDB, RecordingRecord } from './recording_db'
+import type { RecordingJournalDB } from './recording_journal'
 import { generateThumbnail, NoVideoError } from './thumbnail'
 import type { TranscriptionSession } from './transcription/session'
 import type { TranscriptionModelDownloader } from './transcription/model_downloader'
@@ -45,6 +46,7 @@ export interface OffscreenDeps {
     getLocationHash(): string
     setLocationHash(hash: string): void
     recordingDB: RecordingDB
+    recordingJournal?: RecordingJournalDB
     getVideoFile(path: string): Promise<File>
     transcriptionSession?: TranscriptionSession
     transcriptionModelDownloader?: TranscriptionModelDownloader
@@ -132,6 +134,34 @@ export class OffscreenHandler {
         return null
     }
 
+    /**
+     * Journals are deleted when a recording stops or is canceled, so any journal
+     * found at the start of a new recording belongs to a session that ended
+     * unexpectedly; report and clean it up.
+     */
+    private async reportLeftoverJournals(): Promise<void> {
+        const recordingJournal = this.deps.recordingJournal
+        if (!recordingJournal) return
+        try {
+            const journals = await recordingJournal.list()
+            for (const journal of journals) {
+                this.deps.sendEvent({
+                    type: 'interrupted_recording',
+                    metrics: {
+                        recording: {
+                            durationSec: (journal.lastHeartbeatAt - journal.startAtMs) / 1000,
+                            filesize: journal.bytesWritten,
+                        },
+                    },
+                })
+                await recordingJournal.delete(journal.startAtMs)
+            }
+        } catch (e) {
+            console.error('Failed to report leftover recording journals:', e)
+            this.deps.sendException(e, { exceptionSource: 'offscreen.startRecording.reportInterrupted' })
+        }
+    }
+
     private async handleStartRecording(data: StartRecording, trigger: StartTrigger): Promise<StartRecordingResponse> {
         const { videoFormat, recordingSize } = this.deps.getRecordingInfo(data.tabSize)
         const config = this.deps.getConfiguration()
@@ -159,6 +189,8 @@ export class OffscreenHandler {
 
         this.deps.setLocationHash('recording')
 
+        await this.reportLeftoverJournals()
+
         // Mark any leftover "recording" status record as "canceled"
         try {
             await this.deps.recordingDB.markStaleRecordingAsCanceled()
@@ -184,6 +216,19 @@ export class OffscreenHandler {
         } catch (e) {
             console.error('Failed to write initial IndexedDB record:', e)
             this.deps.sendException(e, { exceptionSource: 'offscreen.startRecording.indexedDB' })
+        }
+
+        if (this.deps.recordingJournal) {
+            try {
+                await this.deps.recordingJournal.put({
+                    startAtMs: response.startAtMs,
+                    lastHeartbeatAt: Date.now(),
+                    bytesWritten: 0,
+                })
+            } catch (e) {
+                console.error('Failed to write initial recording journal:', e)
+                this.deps.sendException(e, { exceptionSource: 'offscreen.startRecording.journal' })
+            }
         }
 
         return response
@@ -233,6 +278,12 @@ export class OffscreenHandler {
                         },
                     },
                 })
+                try {
+                    await this.deps.recordingJournal?.delete(result.startAtMs)
+                } catch (e) {
+                    console.error('Failed to delete recording journal:', e)
+                    this.deps.sendException(e, { exceptionSource: 'offscreen.stopRecording.journal' })
+                }
             }
         } catch (e) {
             console.error(e)
@@ -267,6 +318,12 @@ export class OffscreenHandler {
                 } catch (e) {
                     console.error('Failed to mark cancelled recording as canceled:', e)
                     this.deps.sendException(e, { exceptionSource: 'offscreen.cancelRecording.indexedDB' })
+                }
+                try {
+                    await this.deps.recordingJournal?.delete(this.currentRecordingStartAtMs)
+                } catch (e) {
+                    console.error('Failed to delete recording journal:', e)
+                    this.deps.sendException(e, { exceptionSource: 'offscreen.cancelRecording.journal' })
                 }
                 this.currentRecordingStartAtMs = null
             }

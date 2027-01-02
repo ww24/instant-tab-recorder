@@ -17,6 +17,7 @@ import { TranscriptionModelDownloader } from './transcription/model_downloader'
 import { SummarySession } from './summary/session'
 import { SummaryModelDownloader } from './summary/model_downloader'
 import { RecordingDB, parseRecordedAt } from './recording_db'
+import { RecordingJournalDB } from './recording_journal'
 import { errorToString } from './error'
 
 const preview = new Preview(async ({ image, width, height }) => {
@@ -52,10 +53,34 @@ const session = createRecordingSession(preview, crop, {
     onTick: async () => {
         const tickMsg: RecordingTickMessage = { type: 'recording-tick' }
         await chrome.runtime.sendMessage(tickMsg)
+        try {
+            const active = (await recordingDB.list('desc')).find(r => r.status === 'recording')
+            if (!active) return
+            let bytesWritten = 0
+            try {
+                const dirHandle = await navigator.storage.getDirectory()
+                const fileHandle = await dirHandle.getFileHandle(`${active.mainFilePath}.crswap`)
+                bytesWritten = (await fileHandle.getFile()).size
+            } catch {
+                try {
+                    bytesWritten = (await getVideoFile(active.mainFilePath)).size
+                } catch {
+                    bytesWritten = 0
+                }
+            }
+            await recordingJournalDB.put({
+                startAtMs: active.recordedAt,
+                lastHeartbeatAt: Date.now(),
+                bytesWritten,
+            })
+        } catch (e) {
+            console.error(e)
+        }
     },
 })
 
 const recordingDB = new RecordingDB()
+const recordingJournalDB = new RecordingJournalDB()
 
 const getVideoFile = async (path: string) => {
     const dirHandle = await navigator.storage.getDirectory()
@@ -126,6 +151,7 @@ const handler = new OffscreenHandler({
         window.location.hash = hash
     },
     recordingDB,
+    recordingJournal: recordingJournalDB,
     getVideoFile,
     transcriptionSession,
     transcriptionModelDownloader: modelDownloader,

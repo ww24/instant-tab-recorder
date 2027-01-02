@@ -9,6 +9,7 @@ export type Event =
     | StartRecordingEvent
     | StopRecordingEvent
     | UnexpectedStopEvent
+    | InterruptedRecordingEvent
     | ClickExternalLinkEvent
     | MigrationStartEvent
     | MigrationEndEvent
@@ -43,6 +44,18 @@ export interface UnexpectedStopEvent {
     metrics: {
         recording: {
             durationSec: number
+        }
+    }
+}
+
+export interface InterruptedRecordingEvent {
+    type: 'interrupted_recording'
+    metrics: {
+        recording: {
+            /** Elapsed time in seconds from recording start until the last heartbeat */
+            durationSec: number
+            /** Size of the recording swap file in bytes at the last heartbeat */
+            filesize: number
         }
     }
 }

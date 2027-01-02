@@ -133,6 +133,18 @@ export function sendEvent(e: Event) {
             logger.info(e.type, { ...flatten(e.metrics) }, { scope })
             break
 
+        case 'interrupted_recording':
+            metrics.distribution(METRICS.DURATION, e.metrics.recording.durationSec, {
+                scope,
+                unit: 'second',
+            })
+            metrics.distribution(METRICS.FILESIZE, e.metrics.recording.filesize, {
+                scope,
+                unit: 'byte',
+            })
+            logger.info(e.type, { ...flatten(e.metrics) }, { scope })
+            break
+
         case 'click_external_link':
             metrics.count(METRICS.EXTERNAL_LINK, 1, {
                 scope,
