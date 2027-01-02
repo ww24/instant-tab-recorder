@@ -5,8 +5,13 @@ vi.mock('@mediabunny/flac-encoder', () => ({
     registerFlacEncoder: vi.fn(),
 }))
 
-import { handleMessage, createMessageListener, type ServiceWorkerDeps } from '../src/service_worker_handler'
-import type { Message } from '../src/message'
+import {
+    handleMessage,
+    createMessageListener,
+    createOffscreenPortListener,
+    type ServiceWorkerDeps,
+} from '../src/service_worker_handler'
+import { OFFSCREEN_PORT_NAME, type Message } from '../src/message'
 import type { RecordingState } from '../src/handler'
 import type { Configuration } from '../src/configuration'
 
@@ -23,12 +28,37 @@ function createMockDeps(overrides: Partial<ServiceWorkerDeps> = {}): ServiceWork
         resumeRecording: vi.fn().mockResolvedValue(undefined),
         cancelRecording: vi.fn().mockResolvedValue(undefined),
         broadcastRecordingState: vi.fn().mockResolvedValue(undefined),
+        updateRecordingIndications: vi.fn().mockResolvedValue(undefined),
         updateActionTitle: vi.fn().mockResolvedValue(undefined),
         resizeWindow: vi.fn().mockResolvedValue(undefined),
         storageSyncSet: vi.fn().mockResolvedValue(undefined),
         claimClients: vi.fn().mockResolvedValue(undefined),
         fetchSessionBootId: vi.fn().mockResolvedValue('boot-1'),
+        checkRecordingJournals: vi.fn().mockResolvedValue(undefined),
         ...overrides,
+    }
+}
+
+function createMockPort(name: string) {
+    let disconnectCallback: (() => void) | undefined
+    let messageCallback: ((message: unknown) => void) | undefined
+    const port = {
+        name,
+        onDisconnect: {
+            addListener: vi.fn((cb: () => void) => {
+                disconnectCallback = cb
+            }),
+        },
+        onMessage: {
+            addListener: vi.fn((cb: (message: unknown) => void) => {
+                messageCallback = cb
+            }),
+        },
+    } as unknown as chrome.runtime.Port
+    return {
+        port,
+        fireDisconnect: () => disconnectCallback?.(),
+        fireMessage: (message: unknown) => messageCallback?.(message),
     }
 }
 
@@ -434,5 +464,108 @@ describe('fetch-session-boot-id', () => {
             expect(sendResponse).toHaveBeenCalledWith('boot-1')
         })
         expect(onError).not.toHaveBeenCalled()
+    })
+})
+
+// ---------- offscreen port ----------
+
+describe('offscreen port', () => {
+    it('ignores ports with a different name', () => {
+        const deps = createMockDeps()
+        const onError = vi.fn()
+        const listener = createOffscreenPortListener(deps, onError)
+        const { port } = createMockPort('other-port')
+
+        listener(port)
+
+        expect(port.onDisconnect.addListener).not.toHaveBeenCalled()
+    })
+
+    it('reconciles indications and broadcasts state on disconnect', async () => {
+        const deps = createMockDeps()
+        const onError = vi.fn()
+        const listener = createOffscreenPortListener(deps, onError)
+        const { port, fireDisconnect } = createMockPort(OFFSCREEN_PORT_NAME)
+
+        listener(port)
+        expect(port.onDisconnect.addListener).toHaveBeenCalledOnce()
+
+        fireDisconnect()
+
+        await vi.waitFor(() => {
+            expect(deps.updateRecordingIndications).toHaveBeenCalledOnce()
+            expect(deps.broadcastRecordingState).toHaveBeenCalledOnce()
+        })
+        expect(onError).not.toHaveBeenCalled()
+    })
+
+    it('calls onError when updateRecordingIndications rejects', async () => {
+        const error = new Error('reconcile failed')
+        const deps = createMockDeps({
+            updateRecordingIndications: vi.fn().mockRejectedValue(error),
+        })
+        const onError = vi.fn()
+        const listener = createOffscreenPortListener(deps, onError)
+        const { port, fireDisconnect } = createMockPort(OFFSCREEN_PORT_NAME)
+
+        listener(port)
+
+        fireDisconnect()
+
+        await vi.waitFor(() => {
+            expect(onError).toHaveBeenCalledWith(error)
+        })
+        expect(deps.broadcastRecordingState).not.toHaveBeenCalled()
+    })
+
+    it('checks recording journals on disconnect when the close was not announced', async () => {
+        const deps = createMockDeps()
+        const onError = vi.fn()
+        const listener = createOffscreenPortListener(deps, onError)
+        const { port, fireDisconnect } = createMockPort(OFFSCREEN_PORT_NAME)
+
+        listener(port)
+        fireDisconnect()
+
+        await vi.waitFor(() => {
+            expect(deps.checkRecordingJournals).toHaveBeenCalledOnce()
+        })
+        expect(onError).not.toHaveBeenCalled()
+    })
+
+    it('skips the journal check when the document announced its close', async () => {
+        const deps = createMockDeps()
+        const onError = vi.fn()
+        const listener = createOffscreenPortListener(deps, onError)
+        const { port, fireDisconnect, fireMessage } = createMockPort(OFFSCREEN_PORT_NAME)
+
+        listener(port)
+        fireMessage({ type: 'will-close' })
+        fireDisconnect()
+
+        await vi.waitFor(() => {
+            expect(deps.updateRecordingIndications).toHaveBeenCalledOnce()
+            expect(deps.broadcastRecordingState).toHaveBeenCalledOnce()
+        })
+        expect(deps.checkRecordingJournals).not.toHaveBeenCalled()
+        expect(onError).not.toHaveBeenCalled()
+    })
+
+    it('calls onError when the journal check rejects', async () => {
+        const error = new Error('check failed')
+        const deps = createMockDeps({
+            checkRecordingJournals: vi.fn().mockRejectedValue(error),
+        })
+        const onError = vi.fn()
+        const listener = createOffscreenPortListener(deps, onError)
+        const { port, fireDisconnect } = createMockPort(OFFSCREEN_PORT_NAME)
+
+        listener(port)
+        fireDisconnect()
+
+        await vi.waitFor(() => {
+            expect(onError).toHaveBeenCalledWith(error)
+        })
+        expect(deps.updateRecordingIndications).toHaveBeenCalledOnce()
     })
 })

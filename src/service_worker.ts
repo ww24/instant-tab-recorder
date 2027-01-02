@@ -24,7 +24,7 @@ import { deepMerge } from './element/util'
 import { OPFSStorage } from './opfs_storage'
 import { handleApiRequest, RecordingState } from './handler'
 import { buildRecordingTitle } from './format'
-import { createMessageListener, type ServiceWorkerDeps } from './service_worker_handler'
+import { createMessageListener, createOffscreenPortListener, type ServiceWorkerDeps } from './service_worker_handler'
 import { t } from './i18n'
 import { RecordingDB } from './recording_db'
 
@@ -489,6 +489,7 @@ const messageHandlerDeps: ServiceWorkerDeps = {
     resumeRecording,
     cancelRecording,
     broadcastRecordingState,
+    updateRecordingIndications,
     updateActionTitle,
     resizeWindow,
     storageSyncSet: (key, value) => storage.set(key, value),
@@ -499,10 +500,30 @@ const messageHandlerDeps: ServiceWorkerDeps = {
     },
     sendRuntimeMessage: msg => chrome.runtime.sendMessage(msg),
     fetchSessionBootId,
+    checkRecordingJournals,
+}
+
+// Ask the offscreen document to report leftover recording journals,
+// creating the document if needed.
+async function checkRecordingJournals(): Promise<void> {
+    await createOffscreenDocument()
+    const msg: CheckRecordingJournalsMessage = { type: 'check-recording-journals' }
+    await chrome.runtime.sendMessage(msg)
 }
 
 chrome.runtime.onMessage.addListener(
     createMessageListener(messageHandlerDeps, async e => {
+        console.error(e)
+        const msg: ExceptionMessage = {
+            type: 'exception',
+            data: e,
+        }
+        await chrome.runtime.sendMessage(msg)
+    }),
+)
+
+chrome.runtime.onConnect.addListener(
+    createOffscreenPortListener(messageHandlerDeps, async e => {
         console.error(e)
         const msg: ExceptionMessage = {
             type: 'exception',
@@ -568,9 +589,7 @@ self.addEventListener('fetch', (event: FetchEvent) => {
                         // A stale recording record means a session ended
                         // without cleanup: make sure the offscreen document
                         // exists and ask it to report leftover journals.
-                        await createOffscreenDocument()
-                        const msg: CheckRecordingJournalsMessage = { type: 'check-recording-journals' }
-                        await chrome.runtime.sendMessage(msg)
+                        await checkRecordingJournals()
                     },
                 )
             })(),
