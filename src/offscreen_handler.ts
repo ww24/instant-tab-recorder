@@ -64,6 +64,7 @@ export class OffscreenHandler {
     private timerStopAtMs: number | null = null
     private timerRemainingMs: number | null = null
     private currentRecordingStartAtMs: number | null = null
+    private isStartingRecording = false
 
     constructor(private readonly deps: OffscreenDeps) {}
 
@@ -71,7 +72,10 @@ export class OffscreenHandler {
      * Returns true if there are active recording, transcription, summary, or model download tasks.
      */
     isBusy(): boolean {
-        const isRecording = this.currentRecordingStartAtMs !== null || this.deps.getLocationHash() === '#recording'
+        const isRecording =
+            this.currentRecordingStartAtMs !== null ||
+            this.isStartingRecording ||
+            this.deps.getLocationHash() === '#recording'
         const isTranscribing = this.deps.transcriptionSession?.hasActiveTasks() ?? false
         const isDownloading = this.deps.transcriptionModelDownloader?.isDownloading ?? false
         const isSummarizing = this.deps.summarySession?.hasActiveTasks() ?? false
@@ -88,10 +92,30 @@ export class OffscreenHandler {
         }
     }
 
+    /**
+     * Report leftover journals on request (e.g. from the recordings list),
+     * flush the telemetry, then close the document if it is otherwise idle:
+     * the document may have been created solely for this check.
+     */
+    private async handleCheckRecordingJournals(): Promise<void> {
+        try {
+            await this.reportLeftoverJournals()
+        } finally {
+            try {
+                await this.deps.flush()
+            } finally {
+                this.maybeClose()
+            }
+        }
+    }
+
     handleMessage(message: Message): Promise<StartRecordingResponse | void> | null {
         switch (message.type) {
             case 'start-recording':
-                return this.handleStartRecording(message.data, message.trigger)
+                this.isStartingRecording = true
+                return this.handleStartRecording(message.data, message.trigger).finally(() => {
+                    this.isStartingRecording = false
+                })
             case 'stop-recording':
                 return this.handleStopRecording(message.trigger)
             case 'pause-recording':
@@ -110,7 +134,7 @@ export class OffscreenHandler {
                 this.deps.sendEvent(message.event)
                 return this.deps.flush()
             case 'check-recording-journals':
-                return this.reportLeftoverJournals()
+                return this.handleCheckRecordingJournals()
             case 'preview-control':
                 return this.handlePreviewControl(message.action)
             case 'update-crop-region':

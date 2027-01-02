@@ -470,7 +470,12 @@ function fetchSessionBootId(): Promise<string> {
         const bootId = crypto.randomUUID()
         await chrome.storage.session.set({ [sessionBootIdKey]: bootId })
         return bootId
-    })()
+    })().catch((e: unknown) => {
+        // Do not cache a rejection for the worker's lifetime: a transient
+        // storage failure must not make every later request fail too.
+        sessionBootIdPromise = undefined
+        throw e
+    })
     return sessionBootIdPromise
 }
 

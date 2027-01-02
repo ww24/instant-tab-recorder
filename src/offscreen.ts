@@ -83,7 +83,13 @@ function getSessionBootId(): Promise<string> {
             throw new Error('unexpected session boot id response')
         }
         return response
-    })()
+    })().catch((e: unknown) => {
+        // Do not cache a rejection for the document's lifetime: a transient
+        // failure (e.g. the service worker was not yet awake) must not make
+        // every later lookup fail without retrying.
+        sessionBootIdPromise = undefined
+        throw e
+    })
     return sessionBootIdPromise
 }
 

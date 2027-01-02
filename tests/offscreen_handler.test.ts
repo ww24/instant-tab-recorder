@@ -1426,6 +1426,41 @@ describe('recording journal', () => {
         expect(recordingJournal.delete).not.toHaveBeenCalled()
     })
 
+    it('flushes telemetry and closes the document after a check when idle', async () => {
+        const recordingJournal = createMockRecordingJournal()
+        ;(recordingJournal.list as Mock).mockResolvedValue([
+            { startAtMs: 500, lastHeartbeatAt: 60500, bytesWritten: 777, sessionBootId: 'boot-1', documentId: 'doc-1' },
+        ])
+        const deps = createMockDeps({
+            recordingJournal,
+            getSessionBootId: vi.fn().mockResolvedValue('boot-1'),
+            documentId: 'doc-2',
+        })
+        const handler = new OffscreenHandler(deps)
+        const checkMessage: CheckRecordingJournalsMessage = { type: 'check-recording-journals' }
+
+        await handler.handleMessage(checkMessage)
+
+        expect(deps.flush).toHaveBeenCalled()
+        expect(deps.closeDocument).toHaveBeenCalledOnce()
+    })
+
+    it('does not close the document after a check while a recording is in progress', async () => {
+        const recordingJournal = createMockRecordingJournal()
+        const deps = createMockDeps({
+            recordingJournal,
+            getSessionBootId: vi.fn().mockResolvedValue('boot-1'),
+            documentId: 'doc-1',
+        })
+        const handler = new OffscreenHandler(deps)
+        await handler.handleMessage(startMessage)
+        const checkMessage: CheckRecordingJournalsMessage = { type: 'check-recording-journals' }
+
+        await handler.handleMessage(checkMessage)
+
+        expect(deps.closeDocument).not.toHaveBeenCalled()
+    })
+
     it('writes the session boot id and document id into the journal', async () => {
         const recordingJournal = createMockRecordingJournal()
         const deps = createMockDeps({
