@@ -109,6 +109,8 @@ export class OffscreenHandler {
             case 'sentry-event':
                 this.deps.sendEvent(message.event)
                 return this.deps.flush()
+            case 'check-recording-journals':
+                return this.reportLeftoverJournals()
             case 'preview-control':
                 return this.handlePreviewControl(message.action)
             case 'update-crop-region':
@@ -141,12 +143,23 @@ export class OffscreenHandler {
      * found at the start of a new recording belongs to a session that ended
      * unexpectedly; report and clean it up.
      */
-    private async reportLeftoverJournals(): Promise<void> {
+    private reportLeftoverJournalsPromise: Promise<void> | null = null
+
+    private reportLeftoverJournals(): Promise<void> {
+        this.reportLeftoverJournalsPromise ??= this.doReportLeftoverJournals().finally(() => {
+            this.reportLeftoverJournalsPromise = null
+        })
+        return this.reportLeftoverJournalsPromise
+    }
+
+    private async doReportLeftoverJournals(): Promise<void> {
         const recordingJournal = this.deps.recordingJournal
         if (!recordingJournal) return
         try {
             const journals = await recordingJournal.list()
             for (const journal of journals) {
+                // Never report the session this document is currently recording
+                if (journal.startAtMs === this.currentRecordingStartAtMs) continue
                 this.deps.sendEvent({
                     type: 'interrupted_recording',
                     metrics: {

@@ -24,7 +24,7 @@ vi.mock('../src/thumbnail', () => {
 import { OffscreenHandler } from '../src/offscreen_handler'
 import type { OffscreenDeps, OffscreenSession } from '../src/offscreen_handler'
 import { NoVideoError } from '../src/thumbnail'
-import type { Message, StartRecordingResponse } from '../src/message'
+import type { CheckRecordingJournalsMessage, Message, StartRecordingResponse } from '../src/message'
 import { Configuration, VideoFormat } from '../src/configuration'
 import type { RecordingDB } from '../src/recording_db'
 import type { RecordingJournalDB } from '../src/recording_journal'
@@ -1522,6 +1522,48 @@ describe('recording journal', () => {
             metrics: { recording: { durationSec: 60, filesize: 777, interruptionReason: 'unknown' } },
         })
         expect(deps.sendException).toHaveBeenCalledWith(bootError, { exceptionSource: 'offscreen.getSessionBootId' })
+    })
+
+    it('reports leftover journals when asked to check', async () => {
+        const recordingJournal = createMockRecordingJournal()
+        ;(recordingJournal.list as Mock).mockResolvedValue([
+            { startAtMs: 500, lastHeartbeatAt: 60500, bytesWritten: 777, sessionBootId: 'boot-1', documentId: 'doc-1' },
+        ])
+        const deps = createMockDeps({
+            recordingJournal,
+            getSessionBootId: vi.fn().mockResolvedValue('boot-1'),
+            documentId: 'doc-2',
+        })
+        const handler = new OffscreenHandler(deps)
+        const checkMessage: CheckRecordingJournalsMessage = { type: 'check-recording-journals' }
+
+        await handler.handleMessage(checkMessage)
+
+        expect(deps.sendEvent).toHaveBeenCalledWith({
+            type: 'interrupted_recording',
+            metrics: { recording: { durationSec: 60, filesize: 777, interruptionReason: 'offscreen_closed' } },
+        })
+        expect(recordingJournal.delete).toHaveBeenCalledWith(500)
+    })
+
+    it('does not report the journal of the session currently recording in this document', async () => {
+        const recordingJournal = createMockRecordingJournal()
+        const deps = createMockDeps({
+            recordingJournal,
+            getSessionBootId: vi.fn().mockResolvedValue('boot-1'),
+            documentId: 'doc-1',
+        })
+        const handler = new OffscreenHandler(deps)
+        await handler.handleMessage(startMessage)
+        ;(recordingJournal.list as Mock).mockResolvedValue([
+            { startAtMs: 1000, lastHeartbeatAt: 61000, bytesWritten: 5, sessionBootId: 'boot-1', documentId: 'doc-1' },
+        ])
+        const checkMessage: CheckRecordingJournalsMessage = { type: 'check-recording-journals' }
+
+        await handler.handleMessage(checkMessage)
+
+        expect(deps.sendEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'interrupted_recording' }))
+        expect(recordingJournal.delete).not.toHaveBeenCalled()
     })
 
     it('deletes the journal on stop-recording', async () => {

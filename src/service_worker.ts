@@ -15,6 +15,7 @@ import type {
     CancelRecordingMessage,
     SentryEventMessage,
     CloseOffscreenIfIdleMessage,
+    CheckRecordingJournalsMessage,
 } from './message'
 import { TIMER_STOP_CONFIRM_PENDING_KEY, TIMER_STOP_TRIGGER_KEY } from './message'
 import { Configuration, Resolution } from './configuration'
@@ -552,8 +553,20 @@ self.addEventListener('fetch', (event: FetchEvent) => {
     if (url.origin === location.origin && url.pathname.startsWith(API_PREFIX)) {
         event.respondWith(
             (async () => {
-                return handleApiRequest(event.request, recordingStorage, await getRecordingState(), recordingDB, msg =>
-                    chrome.runtime.sendMessage(msg),
+                return handleApiRequest(
+                    event.request,
+                    recordingStorage,
+                    await getRecordingState(),
+                    recordingDB,
+                    msg => chrome.runtime.sendMessage(msg),
+                    async () => {
+                        // A stale recording record means a session ended
+                        // without cleanup: make sure the offscreen document
+                        // exists and ask it to report leftover journals.
+                        await createOffscreenDocument()
+                        const msg: CheckRecordingJournalsMessage = { type: 'check-recording-journals' }
+                        await chrome.runtime.sendMessage(msg)
+                    },
                 )
             })(),
         )
