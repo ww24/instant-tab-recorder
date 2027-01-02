@@ -10,6 +10,7 @@ vi.mock('../../src/sentry', () => ({
     sendException: vi.fn(),
 }))
 
+import type { StreamTargetChunk } from 'mediabunny'
 import { RecordingSession } from '../../src/recorder/recorder'
 import type { RecordingConfig, RecorderCallbacks } from '../../src/recorder/recorder'
 import type { AudioMixer } from '../../src/recorder/audio_mixer'
@@ -105,16 +106,25 @@ function createMockAudioSeparation(): AudioSeparationManager {
     } as unknown as AudioSeparationManager
 }
 
-function createMockFileManager(): FileManager {
+function createMockFileManager(): FileManager & { writtenChunks: StreamTargetChunk[] } {
+    const writtenChunks: StreamTargetChunk[] = []
     const mockFileHandle = {
         name: 'video-123.webm',
         getFile: vi.fn().mockResolvedValue(new File(['data'], 'video-123.webm', { type: 'video/webm' })),
-        createWritable: vi.fn().mockResolvedValue({}),
+        createWritable: vi.fn().mockImplementation(
+            async () =>
+                new WritableStream<StreamTargetChunk>({
+                    write: chunk => {
+                        writtenChunks.push(chunk)
+                    },
+                }),
+        ),
     }
-    return {
+    const manager = {
         createRecordingFile: vi.fn().mockResolvedValue(mockFileHandle),
         createAudioFile: vi.fn().mockResolvedValue(mockFileHandle),
     } as unknown as FileManager
+    return Object.assign(manager, { writtenChunks })
 }
 
 function createMockPreview(): Preview {
@@ -390,8 +400,33 @@ describe('RecordingSession', () => {
 
             expect(callbacks.onTick).toHaveBeenCalledWith({
                 startAtMs: expect.any(Number),
-                mainFilePath: expect.any(String),
+                bytesWritten: 0,
             })
+        })
+
+        test('reports the main file size counted from written chunks on tick', async () => {
+            const config = createDefaultConfig()
+            await session.start(defaultRequest, config)
+
+            // Grab the stream handed to the output manager and write chunks
+            // the way mediabunny's StreamTarget does, including an overwrite
+            // at a lower offset, which must not shrink the reported size.
+            const stream = (outputManager.createOutput as Mock).mock.calls[0][0] as WritableStream<StreamTargetChunk>
+            const writer = stream.getWriter()
+            await writer.write({ type: 'write', data: new Uint8Array(100), position: 0 })
+            await writer.write({ type: 'write', data: new Uint8Array(50), position: 10 })
+            await writer.write({ type: 'write', data: new Uint8Array(30), position: 200 })
+
+            vi.advanceTimersByTime(60_000)
+            await Promise.resolve()
+
+            expect(callbacks.onTick).toHaveBeenCalledWith({
+                startAtMs: expect.any(Number),
+                bytesWritten: 230,
+            })
+            // The chunks were forwarded unchanged to the file's writable stream
+            expect(fileManager.writtenChunks).toHaveLength(3)
+            expect(fileManager.writtenChunks[2]).toEqual({ type: 'write', data: new Uint8Array(30), position: 200 })
         })
     })
 

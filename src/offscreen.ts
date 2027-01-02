@@ -50,7 +50,7 @@ const session = createRecordingSession(preview, crop, {
             sendException(sendErr, { exceptionSource: 'offscreen.startRecording.sendMessage' })
         }
     },
-    onTick: async ({ startAtMs, mainFilePath }) => {
+    onTick: async ({ startAtMs, bytesWritten }) => {
         const tickMsg: RecordingTickMessage = { type: 'recording-tick' }
         try {
             await chrome.runtime.sendMessage(tickMsg)
@@ -59,18 +59,6 @@ const session = createRecordingSession(preview, crop, {
             sendException(e, { exceptionSource: 'offscreen.recordingTick.sendMessage' })
         }
         try {
-            let bytesWritten = 0
-            try {
-                const dirHandle = await navigator.storage.getDirectory()
-                const fileHandle = await dirHandle.getFileHandle(`${mainFilePath}.crswap`)
-                bytesWritten = (await fileHandle.getFile()).size
-            } catch {
-                try {
-                    bytesWritten = (await getVideoFile(mainFilePath)).size
-                } catch {
-                    bytesWritten = 0
-                }
-            }
             await recordingJournalDB.updateIfExists({
                 startAtMs,
                 lastHeartbeatAt: Date.now(),
