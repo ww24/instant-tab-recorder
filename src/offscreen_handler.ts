@@ -189,6 +189,10 @@ export class OffscreenHandler {
 
         this.deps.setLocationHash('recording')
 
+        // Track the session before the awaits below so that a stop/cancel
+        // landing during startup is visible here (see the guard further down).
+        this.currentRecordingStartAtMs = response.startAtMs
+
         await this.reportLeftoverJournals()
 
         // Mark any leftover "recording" status record as "canceled"
@@ -199,8 +203,14 @@ export class OffscreenHandler {
             this.deps.sendException(e, { exceptionSource: 'offscreen.startRecording.markStaleCanceled' })
         }
 
+        // If the session was stopped/cancelled while startup was in progress,
+        // the stop/cancel handler already cleaned up; do not write an initial
+        // record or journal for the ended session.
+        if (this.currentRecordingStartAtMs !== response.startAtMs) {
+            return response
+        }
+
         // Write initial record to IndexedDB
-        this.currentRecordingStartAtMs = response.startAtMs
         try {
             const record: RecordingRecord = {
                 recordedAt: response.startAtMs,
@@ -235,6 +245,7 @@ export class OffscreenHandler {
     }
 
     private async handleStopRecording(trigger: Trigger): Promise<void> {
+        const startAtMs = this.currentRecordingStartAtMs
         try {
             const result = await this.deps.session.stop()
             if (result) {
@@ -278,17 +289,22 @@ export class OffscreenHandler {
                         },
                     },
                 })
-                try {
-                    await this.deps.recordingJournal?.delete(result.startAtMs)
-                } catch (e) {
-                    console.error('Failed to delete recording journal:', e)
-                    this.deps.sendException(e, { exceptionSource: 'offscreen.stopRecording.journal' })
-                }
             }
         } catch (e) {
             console.error(e)
             this.deps.sendException(e, { exceptionSource: 'offscreen.stopRecording' })
         } finally {
+            // Delete the journal even when session.stop() failed: the session
+            // has ended either way, and a leftover journal would be reported
+            // as a silent interruption at the next start.
+            if (startAtMs != null) {
+                try {
+                    await this.deps.recordingJournal?.delete(startAtMs)
+                } catch (e) {
+                    console.error('Failed to delete recording journal:', e)
+                    this.deps.sendException(e, { exceptionSource: 'offscreen.stopRecording.journal' })
+                }
+            }
             this.currentRecordingStartAtMs = null
             this.clearRecordingTimer()
             this.deps.setLocationHash('')

@@ -52,7 +52,12 @@ const session = createRecordingSession(preview, crop, {
     },
     onTick: async ({ startAtMs, mainFilePath }) => {
         const tickMsg: RecordingTickMessage = { type: 'recording-tick' }
-        await chrome.runtime.sendMessage(tickMsg)
+        try {
+            await chrome.runtime.sendMessage(tickMsg)
+        } catch (e) {
+            console.error(e)
+            sendException(e, { exceptionSource: 'offscreen.recordingTick.sendMessage' })
+        }
         try {
             let bytesWritten = 0
             try {

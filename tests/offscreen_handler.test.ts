@@ -1448,6 +1448,42 @@ describe('recording journal', () => {
         expect(recordingJournal.delete).toHaveBeenCalledWith(1000)
     })
 
+    it('deletes the journal even when session.stop() rejects', async () => {
+        const recordingJournal = createMockRecordingJournal()
+        const deps = createMockDeps({ recordingJournal })
+        const handler = new OffscreenHandler(deps)
+
+        await handler.handleMessage(startMessage)
+        ;(deps.session.stop as Mock).mockRejectedValue(new Error('finalize failed'))
+        await handler.handleMessage(stopMessage)
+
+        expect(recordingJournal.delete).toHaveBeenCalledWith(1000)
+    })
+
+    it('does not write a journal when the session is cancelled during startup', async () => {
+        const recordingJournal = createMockRecordingJournal()
+        let resolveList: (journals: never[]) => void = () => {}
+        ;(recordingJournal.list as Mock).mockImplementation(
+            () =>
+                new Promise<never[]>(resolve => {
+                    resolveList = resolve
+                }),
+        )
+        const deps = createMockDeps({ recordingJournal })
+        const handler = new OffscreenHandler(deps)
+
+        const startPromise = handler.handleMessage(startMessage)
+        await vi.waitFor(() => {
+            expect(recordingJournal.list).toHaveBeenCalled()
+        })
+
+        await handler.handleMessage(cancelMessage)
+        resolveList([])
+        await startPromise
+
+        expect(recordingJournal.put).not.toHaveBeenCalled()
+    })
+
     it('still returns start response and reports exception when recordingJournal.put rejects', async () => {
         const recordingJournal = createMockRecordingJournal()
         ;(recordingJournal.put as Mock).mockRejectedValue(new Error('journal write failed'))
