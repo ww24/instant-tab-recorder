@@ -7,6 +7,7 @@ import type {
     UnexpectedRecordingStateMessage,
     RecordingTickMessage,
     FetchSessionBootIdMessage,
+    OffscreenPortMessage,
 } from './message'
 import { OFFSCREEN_PORT_NAME } from './message'
 import { flush, sendEvent, sendException } from './sentry'
@@ -173,6 +174,15 @@ const handler = new OffscreenHandler({
     summaryModelDownloader,
     closeDocument: () => {
         setTimeout(() => {
+            // Announce the deliberate close on the liveness port so the
+            // service worker does not mistake it for a crash.
+            try {
+                const msg: OffscreenPortMessage = { type: 'will-close' }
+                // oxlint-disable-next-line unicorn/require-post-message-target-origin -- chrome.runtime.Port.postMessage has no targetOrigin argument
+                serviceWorkerPort?.postMessage(msg)
+            } catch (e) {
+                console.error(e)
+            }
             window.close()
         }, 0)
     },
@@ -206,10 +216,13 @@ chrome.runtime.onMessage.addListener(
 
 // Keep a liveness port to the service worker so it can detect when this
 // document disappears (closed or crashed) and restore the idle state.
+let serviceWorkerPort: chrome.runtime.Port | undefined
 function connectToServiceWorker(): void {
     try {
         const port = chrome.runtime.connect({ name: OFFSCREEN_PORT_NAME })
+        serviceWorkerPort = port
         port.onDisconnect.addListener(() => {
+            if (serviceWorkerPort === port) serviceWorkerPort = undefined
             // The service worker was terminated; reconnect so it keeps a
             // liveness signal for this document.
             setTimeout(connectToServiceWorker, 1000)

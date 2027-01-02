@@ -7,6 +7,11 @@ export const TIMER_STOP_CONFIRM_PENDING_KEY = 'timerStopConfirmPending'
 export const TIMER_STOP_TRIGGER_KEY = 'timerStopTrigger'
 export const OFFSCREEN_PORT_NAME = 'offscreen-document'
 
+// Messages sent by the offscreen document on its liveness port. A
+// 'will-close' announcement marks the following disconnect as deliberate,
+// so the service worker does not mistake it for a crash.
+export type OffscreenPortMessage = { type: 'will-close' }
+
 export type Message =
     | ExceptionMessage
     | SentryEventMessage

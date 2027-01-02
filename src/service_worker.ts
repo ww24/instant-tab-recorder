@@ -500,6 +500,15 @@ const messageHandlerDeps: ServiceWorkerDeps = {
     },
     sendRuntimeMessage: msg => chrome.runtime.sendMessage(msg),
     fetchSessionBootId,
+    checkRecordingJournals,
+}
+
+// Ask the offscreen document to report leftover recording journals,
+// creating the document if needed.
+async function checkRecordingJournals(): Promise<void> {
+    await createOffscreenDocument()
+    const msg: CheckRecordingJournalsMessage = { type: 'check-recording-journals' }
+    await chrome.runtime.sendMessage(msg)
 }
 
 chrome.runtime.onMessage.addListener(
@@ -580,9 +589,7 @@ self.addEventListener('fetch', (event: FetchEvent) => {
                         // A stale recording record means a session ended
                         // without cleanup: make sure the offscreen document
                         // exists and ask it to report leftover journals.
-                        await createOffscreenDocument()
-                        const msg: CheckRecordingJournalsMessage = { type: 'check-recording-journals' }
-                        await chrome.runtime.sendMessage(msg)
+                        await checkRecordingJournals()
                     },
                 )
             })(),

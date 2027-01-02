@@ -1,4 +1,4 @@
-import type { Message, Trigger } from './message'
+import type { Message, OffscreenPortMessage, Trigger } from './message'
 import { OFFSCREEN_PORT_NAME } from './message'
 import { Configuration, type Resolution } from './configuration'
 import type { RecordingState } from './handler'
@@ -20,6 +20,7 @@ export interface ServiceWorkerDeps {
     storageSyncSet: (key: string, value: object) => Promise<void>
     claimClients: () => Promise<void>
     fetchSessionBootId: () => Promise<string>
+    checkRecordingJournals: () => Promise<void>
     isOffscreenDocumentOpen?: () => Promise<boolean>
     ensureOffscreenDocument?: () => Promise<void>
     sendRuntimeMessage?: (msg: Message) => Promise<unknown>
@@ -217,14 +218,31 @@ export function createOffscreenPortListener(
 ): (port: chrome.runtime.Port) => void {
     return port => {
         if (port.name !== OFFSCREEN_PORT_NAME) return
+        // The document announces a deliberate close on the port before
+        // closing. Only an unannounced disconnect can mean the document
+        // died silently, which is the only case that needs a journal
+        // check; checking after a deliberate close would recreate the
+        // document, whose own deliberate close would then retrigger the
+        // check indefinitely.
+        let gracefulClose = false
+        port.onMessage.addListener((message: OffscreenPortMessage) => {
+            if (message.type === 'will-close') gracefulClose = true
+        })
         port.onDisconnect.addListener(() => {
             void (async () => {
-                // The offscreen document is gone (closed or crashed). The
-                // recording state is derived live from the document, so
-                // reconciling the indications restores the idle state
-                // after a silent interruption, and is a no-op otherwise.
-                await deps.updateRecordingIndications()
-                await deps.broadcastRecordingState()
+                try {
+                    // The offscreen document is gone (closed or crashed).
+                    // The recording state is derived live from the
+                    // document, so reconciling the indications restores
+                    // the idle state after a silent interruption, and is
+                    // a no-op otherwise.
+                    await deps.updateRecordingIndications()
+                    await deps.broadcastRecordingState()
+                } catch (e) {
+                    onError(e)
+                }
+                if (gracefulClose) return
+                await deps.checkRecordingJournals()
             })().catch(onError)
         })
     }

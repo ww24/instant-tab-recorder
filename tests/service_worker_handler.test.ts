@@ -34,12 +34,14 @@ function createMockDeps(overrides: Partial<ServiceWorkerDeps> = {}): ServiceWork
         storageSyncSet: vi.fn().mockResolvedValue(undefined),
         claimClients: vi.fn().mockResolvedValue(undefined),
         fetchSessionBootId: vi.fn().mockResolvedValue('boot-1'),
+        checkRecordingJournals: vi.fn().mockResolvedValue(undefined),
         ...overrides,
     }
 }
 
 function createMockPort(name: string) {
     let disconnectCallback: (() => void) | undefined
+    let messageCallback: ((message: unknown) => void) | undefined
     const port = {
         name,
         onDisconnect: {
@@ -47,8 +49,17 @@ function createMockPort(name: string) {
                 disconnectCallback = cb
             }),
         },
+        onMessage: {
+            addListener: vi.fn((cb: (message: unknown) => void) => {
+                messageCallback = cb
+            }),
+        },
     } as unknown as chrome.runtime.Port
-    return { port, fireDisconnect: () => disconnectCallback?.() }
+    return {
+        port,
+        fireDisconnect: () => disconnectCallback?.(),
+        fireMessage: (message: unknown) => messageCallback?.(message),
+    }
 }
 
 // ---------- confirm-timer-stop ----------
@@ -505,5 +516,56 @@ describe('offscreen port', () => {
             expect(onError).toHaveBeenCalledWith(error)
         })
         expect(deps.broadcastRecordingState).not.toHaveBeenCalled()
+    })
+
+    it('checks recording journals on disconnect when the close was not announced', async () => {
+        const deps = createMockDeps()
+        const onError = vi.fn()
+        const listener = createOffscreenPortListener(deps, onError)
+        const { port, fireDisconnect } = createMockPort(OFFSCREEN_PORT_NAME)
+
+        listener(port)
+        fireDisconnect()
+
+        await vi.waitFor(() => {
+            expect(deps.checkRecordingJournals).toHaveBeenCalledOnce()
+        })
+        expect(onError).not.toHaveBeenCalled()
+    })
+
+    it('skips the journal check when the document announced its close', async () => {
+        const deps = createMockDeps()
+        const onError = vi.fn()
+        const listener = createOffscreenPortListener(deps, onError)
+        const { port, fireDisconnect, fireMessage } = createMockPort(OFFSCREEN_PORT_NAME)
+
+        listener(port)
+        fireMessage({ type: 'will-close' })
+        fireDisconnect()
+
+        await vi.waitFor(() => {
+            expect(deps.updateRecordingIndications).toHaveBeenCalledOnce()
+            expect(deps.broadcastRecordingState).toHaveBeenCalledOnce()
+        })
+        expect(deps.checkRecordingJournals).not.toHaveBeenCalled()
+        expect(onError).not.toHaveBeenCalled()
+    })
+
+    it('calls onError when the journal check rejects', async () => {
+        const error = new Error('check failed')
+        const deps = createMockDeps({
+            checkRecordingJournals: vi.fn().mockRejectedValue(error),
+        })
+        const onError = vi.fn()
+        const listener = createOffscreenPortListener(deps, onError)
+        const { port, fireDisconnect } = createMockPort(OFFSCREEN_PORT_NAME)
+
+        listener(port)
+        fireDisconnect()
+
+        await vi.waitFor(() => {
+            expect(onError).toHaveBeenCalledWith(error)
+        })
+        expect(deps.updateRecordingIndications).toHaveBeenCalledOnce()
     })
 })
