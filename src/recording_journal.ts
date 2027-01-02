@@ -50,6 +50,31 @@ export class RecordingJournalDB {
         })
     }
 
+    /**
+     * Update a journal only if it already exists, within a single transaction.
+     * Unlike put(), this never creates an entry, so a heartbeat that lands
+     * after the journal was deleted (stop/cancel) cannot resurrect it.
+     * Resolves true when an entry was updated, false when none existed.
+     */
+    async updateIfExists(journal: RecordingJournal): Promise<boolean> {
+        const db = await this.getDB()
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite')
+            const store = tx.objectStore(STORE_NAME)
+            const request = store.get(journal.startAtMs)
+            let updated = false
+            request.addEventListener('success', () => {
+                if (request.result !== undefined) {
+                    store.put(journal)
+                    updated = true
+                }
+            })
+            tx.addEventListener('complete', () => resolve(updated))
+            tx.addEventListener('error', () => reject(tx.error))
+            tx.addEventListener('abort', () => reject(tx.error))
+        })
+    }
+
     async get(startAtMs: number): Promise<RecordingJournal | undefined> {
         const db = await this.getDB()
         return new Promise((resolve, reject) => {

@@ -38,7 +38,7 @@ export interface RecordingResult {
 export interface RecorderCallbacks {
     onTabTrackEnded: () => Promise<void>
     onSourceError: (error: Error) => Promise<void>
-    onTick: () => Promise<void>
+    onTick: (info: { startAtMs: number; mainFilePath: string }) => Promise<void>
 }
 
 export class RecordingSession implements OffscreenSession {
@@ -181,10 +181,12 @@ export class RecordingSession implements OffscreenSession {
 
             // Start periodic tick
             this.tickTimerId = setInterval(async () => {
-                await this.callbacks.onTick().catch(e => {
-                    console.error('Failed to send recording tick:', e)
-                    sendException(e, { exceptionSource: 'recorder.tick' })
-                })
+                await this.callbacks
+                    .onTick({ startAtMs: this.recordingStartTime, mainFilePath: this.mainFileName })
+                    .catch(e => {
+                        console.error('Failed to send recording tick:', e)
+                        sendException(e, { exceptionSource: 'recorder.tick' })
+                    })
             }, 60_000)
 
             return {

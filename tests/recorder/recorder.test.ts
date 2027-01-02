@@ -388,7 +388,10 @@ describe('RecordingSession', () => {
             // Wait for the async tick callback to resolve
             await Promise.resolve()
 
-            expect(callbacks.onTick).toHaveBeenCalled()
+            expect(callbacks.onTick).toHaveBeenCalledWith({
+                startAtMs: expect.any(Number),
+                mainFilePath: expect.any(String),
+            })
         })
     })
 

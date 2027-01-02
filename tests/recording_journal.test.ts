@@ -305,4 +305,54 @@ describe('RecordingJournalDB', () => {
         expect(await db.get(1000)).toEqual(first)
         expect(await db.get(2000)).toEqual(second)
     })
+
+    it('updateIfExists() updates an existing journal and resolves true', async () => {
+        await db.put({
+            startAtMs: 1000,
+            lastHeartbeatAt: 1000,
+            bytesWritten: 0,
+        })
+
+        const updated = await db.updateIfExists({
+            startAtMs: 1000,
+            lastHeartbeatAt: 61_000,
+            bytesWritten: 2048,
+        })
+
+        expect(updated).toBe(true)
+        expect(await db.get(1000)).toEqual({
+            startAtMs: 1000,
+            lastHeartbeatAt: 61_000,
+            bytesWritten: 2048,
+        })
+    })
+
+    it('updateIfExists() resolves false and does not create an entry for a non-existent startAtMs', async () => {
+        const updated = await db.updateIfExists({
+            startAtMs: 9999,
+            lastHeartbeatAt: 61_000,
+            bytesWritten: 512,
+        })
+
+        expect(updated).toBe(false)
+        expect(await db.get(9999)).toBeUndefined()
+    })
+
+    it('updateIfExists() does not resurrect a deleted journal', async () => {
+        await db.put({
+            startAtMs: 2000,
+            lastHeartbeatAt: 2000,
+            bytesWritten: 100,
+        })
+        await db.delete(2000)
+
+        const updated = await db.updateIfExists({
+            startAtMs: 2000,
+            lastHeartbeatAt: 62_000,
+            bytesWritten: 1024,
+        })
+
+        expect(updated).toBe(false)
+        expect(await db.get(2000)).toBeUndefined()
+    })
 })
