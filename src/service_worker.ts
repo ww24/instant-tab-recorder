@@ -25,6 +25,7 @@ import { OPFSStorage } from './opfs_storage'
 import { handleApiRequest, RecordingState } from './handler'
 import { buildRecordingTitle } from './format'
 import { createMessageListener, type ServiceWorkerDeps } from './service_worker_handler'
+import { createSessionBootResolver } from './session_boot'
 import { t } from './i18n'
 import { RecordingDB } from './recording_db'
 
@@ -456,27 +457,23 @@ async function broadcastRecordingState() {
     }
 }
 
-// Boot id of the current extension session. Kept in chrome.storage.session,
-// which survives service worker restarts but is cleared when the extension
-// is reloaded/updated or the browser restarts. The offscreen document asks
-// for it over a message because storage.session is not reliable there.
-const sessionBootIdKey = 'sessionBootId'
-let sessionBootIdPromise: Promise<string> | undefined
+// Boot id of the current extension session (see session_boot.ts). The
+// offscreen document asks for it over a message because
+// storage.session is not reliable there.
+const sessionBoot = createSessionBootResolver({
+    storage: chrome.storage.session,
+    createId: () => crypto.randomUUID(),
+})
 function fetchSessionBootId(): Promise<string> {
-    sessionBootIdPromise ??= (async () => {
-        const stored = await chrome.storage.session.get(sessionBootIdKey)
-        const existing: unknown = stored[sessionBootIdKey]
-        if (typeof existing === 'string') return existing
-        const bootId = crypto.randomUUID()
-        await chrome.storage.session.set({ [sessionBootIdKey]: bootId })
-        return bootId
-    })().catch((e: unknown) => {
-        // Do not cache a rejection for the worker's lifetime: a transient
-        // storage failure must not make every later request fail too.
-        sessionBootIdPromise = undefined
-        throw e
-    })
-    return sessionBootIdPromise
+    return sessionBoot.fetchBootId()
+}
+
+// Ask the offscreen document to report leftover recording journals,
+// creating the document if needed.
+async function checkRecordingJournals(): Promise<void> {
+    await createOffscreenDocument()
+    const msg: CheckRecordingJournalsMessage = { type: 'check-recording-journals' }
+    await chrome.runtime.sendMessage(msg)
 }
 
 const messageHandlerDeps: ServiceWorkerDeps = {
@@ -568,9 +565,7 @@ self.addEventListener('fetch', (event: FetchEvent) => {
                         // A stale recording record means a session ended
                         // without cleanup: make sure the offscreen document
                         // exists and ask it to report leftover journals.
-                        await createOffscreenDocument()
-                        const msg: CheckRecordingJournalsMessage = { type: 'check-recording-journals' }
-                        await chrome.runtime.sendMessage(msg)
+                        await checkRecordingJournals()
                     },
                 )
             })(),
@@ -581,3 +576,36 @@ self.addEventListener('fetch', (event: FetchEvent) => {
 self.addEventListener('activate', event => {
     event.waitUntil(self.clients.claim())
 })
+
+// When a fresh boot created the boot id, a journal check is pending:
+// report leftover journals promptly instead of waiting for the next
+// recording start or recordings-list view. The pending flag lives in
+// chrome.storage.session, so a service worker eviction before the
+// check completes retries it on the next start. This runs at every
+// service worker start (a single storage read when nothing is
+// pending) and on browser startup, after all listeners are registered.
+let bootJournalCheckPromise: Promise<void> | undefined
+function checkJournalsPendingOnBoot(): Promise<void> {
+    bootJournalCheckPromise ??= (async () => {
+        const boot = await sessionBoot.resolve()
+        if (!boot.journalCheckPending) return
+        await checkRecordingJournals()
+        await sessionBoot.clearJournalCheckPending()
+    })()
+    return bootJournalCheckPromise
+}
+
+async function reportBootCheckError(e: unknown): Promise<void> {
+    console.error(e)
+    try {
+        const msg: ExceptionMessage = { type: 'exception', data: e }
+        await chrome.runtime.sendMessage(msg)
+    } catch {
+        // No receiver for the exception message; already logged above.
+    }
+}
+
+chrome.runtime.onStartup.addListener(() => {
+    void checkJournalsPendingOnBoot().catch(reportBootCheckError)
+})
+void checkJournalsPendingOnBoot().catch(reportBootCheckError)
