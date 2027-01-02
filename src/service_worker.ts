@@ -24,7 +24,7 @@ import { deepMerge } from './element/util'
 import { OPFSStorage } from './opfs_storage'
 import { handleApiRequest, RecordingState } from './handler'
 import { buildRecordingTitle } from './format'
-import { createMessageListener, type ServiceWorkerDeps } from './service_worker_handler'
+import { createMessageListener, createOffscreenPortListener, type ServiceWorkerDeps } from './service_worker_handler'
 import { t } from './i18n'
 import { RecordingDB } from './recording_db'
 
@@ -489,6 +489,7 @@ const messageHandlerDeps: ServiceWorkerDeps = {
     resumeRecording,
     cancelRecording,
     broadcastRecordingState,
+    updateRecordingIndications,
     updateActionTitle,
     resizeWindow,
     storageSyncSet: (key, value) => storage.set(key, value),
@@ -503,6 +504,17 @@ const messageHandlerDeps: ServiceWorkerDeps = {
 
 chrome.runtime.onMessage.addListener(
     createMessageListener(messageHandlerDeps, async e => {
+        console.error(e)
+        const msg: ExceptionMessage = {
+            type: 'exception',
+            data: e,
+        }
+        await chrome.runtime.sendMessage(msg)
+    }),
+)
+
+chrome.runtime.onConnect.addListener(
+    createOffscreenPortListener(messageHandlerDeps, async e => {
         console.error(e)
         const msg: ExceptionMessage = {
             type: 'exception',

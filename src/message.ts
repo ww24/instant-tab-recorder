@@ -5,6 +5,7 @@ import type { SummaryResult } from './summary/types'
 
 export const TIMER_STOP_CONFIRM_PENDING_KEY = 'timerStopConfirmPending'
 export const TIMER_STOP_TRIGGER_KEY = 'timerStopTrigger'
+export const OFFSCREEN_PORT_NAME = 'offscreen-document'
 
 export type Message =
     | ExceptionMessage

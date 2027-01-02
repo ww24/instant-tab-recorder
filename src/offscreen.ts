@@ -8,6 +8,7 @@ import type {
     RecordingTickMessage,
     FetchSessionBootIdMessage,
 } from './message'
+import { OFFSCREEN_PORT_NAME } from './message'
 import { flush, sendEvent, sendException } from './sentry'
 import { Preview } from './preview'
 import { Crop } from './crop'
@@ -202,3 +203,19 @@ chrome.runtime.onMessage.addListener(
         return true // asynchronous flag
     },
 )
+
+// Keep a liveness port to the service worker so it can detect when this
+// document disappears (closed or crashed) and restore the idle state.
+function connectToServiceWorker(): void {
+    try {
+        const port = chrome.runtime.connect({ name: OFFSCREEN_PORT_NAME })
+        port.onDisconnect.addListener(() => {
+            // The service worker was terminated; reconnect so it keeps a
+            // liveness signal for this document.
+            setTimeout(connectToServiceWorker, 1000)
+        })
+    } catch (e) {
+        console.error(e)
+    }
+}
+connectToServiceWorker()
