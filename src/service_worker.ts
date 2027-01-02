@@ -455,6 +455,24 @@ async function broadcastRecordingState() {
     }
 }
 
+// Boot id of the current extension session. Kept in chrome.storage.session,
+// which survives service worker restarts but is cleared when the extension
+// is reloaded/updated or the browser restarts. The offscreen document asks
+// for it over a message because storage.session is not reliable there.
+const sessionBootIdKey = 'sessionBootId'
+let sessionBootIdPromise: Promise<string> | undefined
+function fetchSessionBootId(): Promise<string> {
+    sessionBootIdPromise ??= (async () => {
+        const stored = await chrome.storage.session.get(sessionBootIdKey)
+        const existing: unknown = stored[sessionBootIdKey]
+        if (typeof existing === 'string') return existing
+        const bootId = crypto.randomUUID()
+        await chrome.storage.session.set({ [sessionBootIdKey]: bootId })
+        return bootId
+    })()
+    return sessionBootIdPromise
+}
+
 const messageHandlerDeps: ServiceWorkerDeps = {
     getRecordingState,
     setRecordingState,
@@ -474,6 +492,7 @@ const messageHandlerDeps: ServiceWorkerDeps = {
         await createOffscreenDocument()
     },
     sendRuntimeMessage: msg => chrome.runtime.sendMessage(msg),
+    fetchSessionBootId,
 }
 
 chrome.runtime.onMessage.addListener(

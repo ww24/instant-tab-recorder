@@ -6,6 +6,7 @@ import type {
     PreviewFrameMessage,
     UnexpectedRecordingStateMessage,
     RecordingTickMessage,
+    FetchSessionBootIdMessage,
 } from './message'
 import { flush, sendEvent, sendException } from './sentry'
 import { Preview } from './preview'
@@ -76,13 +77,12 @@ const documentId = crypto.randomUUID()
 let sessionBootIdPromise: Promise<string> | undefined
 function getSessionBootId(): Promise<string> {
     sessionBootIdPromise ??= (async () => {
-        const key = 'sessionBootId'
-        const stored = await chrome.storage.session.get(key)
-        const existing: unknown = stored[key]
-        if (typeof existing === 'string') return existing
-        const bootId = crypto.randomUUID()
-        await chrome.storage.session.set({ [key]: bootId })
-        return bootId
+        const msg: FetchSessionBootIdMessage = { type: 'fetch-session-boot-id' }
+        const response: unknown = await chrome.runtime.sendMessage(msg)
+        if (typeof response !== 'string') {
+            throw new Error('unexpected session boot id response')
+        }
+        return response
     })()
     return sessionBootIdPromise
 }

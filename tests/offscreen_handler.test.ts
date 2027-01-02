@@ -1502,6 +1502,28 @@ describe('recording journal', () => {
         })
     })
 
+    it('reports unknown and surfaces the error when the boot id cannot be fetched', async () => {
+        const recordingJournal = createMockRecordingJournal()
+        ;(recordingJournal.list as Mock).mockResolvedValue([
+            { startAtMs: 500, lastHeartbeatAt: 60500, bytesWritten: 777, sessionBootId: 'boot-1', documentId: 'doc-1' },
+        ])
+        const bootError = new Error('storage unavailable')
+        const deps = createMockDeps({
+            recordingJournal,
+            getSessionBootId: () => Promise.reject(bootError),
+            documentId: 'doc-2',
+        })
+        const handler = new OffscreenHandler(deps)
+
+        await handler.handleMessage(startMessage)
+
+        expect(deps.sendEvent).toHaveBeenCalledWith({
+            type: 'interrupted_recording',
+            metrics: { recording: { durationSec: 60, filesize: 777, interruptionReason: 'unknown' } },
+        })
+        expect(deps.sendException).toHaveBeenCalledWith(bootError, { exceptionSource: 'offscreen.getSessionBootId' })
+    })
+
     it('deletes the journal on stop-recording', async () => {
         const recordingJournal = createMockRecordingJournal()
         const deps = createMockDeps({ recordingJournal })

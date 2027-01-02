@@ -17,13 +17,14 @@ export interface ServiceWorkerDeps {
     resizeWindow: (resolution: Resolution) => Promise<void>
     storageSyncSet: (key: string, value: object) => Promise<void>
     claimClients: () => Promise<void>
+    fetchSessionBootId: () => Promise<string>
     isOffscreenDocumentOpen?: () => Promise<boolean>
     ensureOffscreenDocument?: () => Promise<void>
     sendRuntimeMessage?: (msg: Message) => Promise<unknown>
 }
 
 export type HandleMessageResult = {
-    response: Promise<Configuration | void>
+    response: Promise<Configuration | string | void>
     fireAndForget: boolean
 }
 
@@ -47,6 +48,8 @@ export function handleMessage(message: Message, deps: ServiceWorkerDeps): Handle
             return { response: handleSaveConfigSync(message, deps), fireAndForget: true }
         case 'fetch-config':
             return { response: handleFetchConfig(deps), fireAndForget: false }
+        case 'fetch-session-boot-id':
+            return { response: deps.fetchSessionBootId(), fireAndForget: false }
         case 'request-recording-state':
             return { response: handleRequestRecordingState(deps), fireAndForget: true }
         case 'claim-clients':
@@ -176,7 +179,7 @@ export function createMessageListener(
 ): (
     message: Message,
     sender: chrome.runtime.MessageSender,
-    sendResponse: (response?: Configuration) => void,
+    sendResponse: (response?: Configuration | string) => void,
 ) => boolean | undefined {
     return (message, _sender, sendResponse) => {
         const result = handleMessage(message, deps)

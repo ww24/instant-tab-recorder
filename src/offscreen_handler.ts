@@ -168,7 +168,8 @@ export class OffscreenHandler {
     private async getSessionBootIdOrUndefined(): Promise<string | undefined> {
         try {
             return await this.deps.getSessionBootId?.()
-        } catch {
+        } catch (e) {
+            this.deps.sendException(e, { exceptionSource: 'offscreen.getSessionBootId' })
             return undefined
         }
     }
@@ -184,13 +185,6 @@ export class OffscreenHandler {
     private async handleStartRecording(data: StartRecording, trigger: StartTrigger): Promise<StartRecordingResponse> {
         const { videoFormat, recordingSize } = this.deps.getRecordingInfo(data.tabSize)
         const config = this.deps.getConfiguration()
-
-        this.deps.sendEvent({
-            type: 'start_recording',
-            tags: {
-                trigger,
-            },
-        })
 
         const response = await this.deps.session.start(data, {
             videoFormat,
@@ -213,6 +207,13 @@ export class OffscreenHandler {
         this.currentRecordingStartAtMs = response.startAtMs
 
         await this.reportLeftoverJournals()
+
+        this.deps.sendEvent({
+            type: 'start_recording',
+            tags: {
+                trigger,
+            },
+        })
 
         // Mark any leftover "recording" status record as "canceled"
         try {

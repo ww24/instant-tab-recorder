@@ -18,6 +18,7 @@ export type Message =
     | CancelRecordingMessage
     | ResizeWindowMessage
     | FetchConfigMessage
+    | FetchSessionBootIdMessage
     | SaveConfigLocalMessage
     | SaveConfigSyncMessage
     | RecordingStateMessage
@@ -122,6 +123,10 @@ export interface ResizeWindowMessage {
 
 export interface FetchConfigMessage {
     type: 'fetch-config'
+}
+
+export interface FetchSessionBootIdMessage {
+    type: 'fetch-session-boot-id'
 }
 
 export interface SaveConfigLocalMessage {
