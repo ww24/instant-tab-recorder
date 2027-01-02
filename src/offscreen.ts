@@ -6,6 +6,7 @@ import type {
     PreviewFrameMessage,
     UnexpectedRecordingStateMessage,
     RecordingTickMessage,
+    FetchSessionBootIdMessage,
 } from './message'
 import { flush, sendEvent, sendException } from './sentry'
 import { Preview } from './preview'
@@ -17,6 +18,7 @@ import { TranscriptionModelDownloader } from './transcription/model_downloader'
 import { SummarySession } from './summary/session'
 import { SummaryModelDownloader } from './summary/model_downloader'
 import { RecordingDB, parseRecordedAt } from './recording_db'
+import { RecordingJournalDB } from './recording_journal'
 import { errorToString } from './error'
 
 const preview = new Preview(async ({ image, width, height }) => {
@@ -49,13 +51,47 @@ const session = createRecordingSession(preview, crop, {
             sendException(sendErr, { exceptionSource: 'offscreen.startRecording.sendMessage' })
         }
     },
-    onTick: async () => {
+    onTick: async ({ startAtMs, bytesWritten }) => {
         const tickMsg: RecordingTickMessage = { type: 'recording-tick' }
-        await chrome.runtime.sendMessage(tickMsg)
+        try {
+            await chrome.runtime.sendMessage(tickMsg)
+        } catch (e) {
+            console.error(e)
+            sendException(e, { exceptionSource: 'offscreen.recordingTick.sendMessage' })
+        }
+        try {
+            await recordingJournalDB.updateIfExists({
+                startAtMs,
+                lastHeartbeatAt: Date.now(),
+                bytesWritten,
+            })
+        } catch (e) {
+            console.error(e)
+        }
     },
 })
 
 const recordingDB = new RecordingDB()
+const recordingJournalDB = new RecordingJournalDB()
+const documentId = crypto.randomUUID()
+let sessionBootIdPromise: Promise<string> | undefined
+function getSessionBootId(): Promise<string> {
+    sessionBootIdPromise ??= (async () => {
+        const msg: FetchSessionBootIdMessage = { type: 'fetch-session-boot-id' }
+        const response: unknown = await chrome.runtime.sendMessage(msg)
+        if (typeof response !== 'string') {
+            throw new Error('unexpected session boot id response')
+        }
+        return response
+    })().catch((e: unknown) => {
+        // Do not cache a rejection for the document's lifetime: a transient
+        // failure (e.g. the service worker was not yet awake) must not make
+        // every later lookup fail without retrying.
+        sessionBootIdPromise = undefined
+        throw e
+    })
+    return sessionBootIdPromise
+}
 
 const getVideoFile = async (path: string) => {
     const dirHandle = await navigator.storage.getDirectory()
@@ -126,6 +162,9 @@ const handler = new OffscreenHandler({
         window.location.hash = hash
     },
     recordingDB,
+    recordingJournal: recordingJournalDB,
+    getSessionBootId,
+    documentId,
     getVideoFile,
     transcriptionSession,
     transcriptionModelDownloader: modelDownloader,

@@ -9,6 +9,7 @@ export type Event =
     | StartRecordingEvent
     | StopRecordingEvent
     | UnexpectedStopEvent
+    | InterruptedRecordingEvent
     | ClickExternalLinkEvent
     | MigrationStartEvent
     | MigrationEndEvent
@@ -43,6 +44,23 @@ export interface UnexpectedStopEvent {
     metrics: {
         recording: {
             durationSec: number
+        }
+    }
+}
+
+/** Why a recording was interrupted, classified from the journal ids at report time */
+export type InterruptionReason = 'offscreen_closed' | 'session_lost' | 'extension_restarted' | 'unknown'
+
+export interface InterruptedRecordingEvent {
+    type: 'interrupted_recording'
+    metrics: {
+        recording: {
+            /** Elapsed time in seconds from recording start until the last heartbeat */
+            durationSec: number
+            /** Size of the recording swap file in bytes at the last heartbeat */
+            filesize: number
+            /** Classification of what took the previous session down */
+            interruptionReason: InterruptionReason
         }
     }
 }

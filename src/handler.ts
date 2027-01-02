@@ -133,6 +133,7 @@ export async function handleApiRequest(
     state: RecordingState,
     recordingDB: RecordingDB,
     sendRuntimeMessage?: (msg: import('./message').Message) => Promise<unknown>,
+    onStaleRecordings?: () => void | Promise<void>,
 ): Promise<Response> {
     const url = new URL(request.url)
     const parsed = parseApiPath(url.pathname)
@@ -226,6 +227,14 @@ export async function handleApiRequest(
                 // Persist stale record fixes in the background (fire-and-forget, best-effort)
                 if (staleRecords.length > 0) {
                     persistStaleRecordFixes(recordingDB, staleRecords)
+                    // A stale record means a recording session ended without
+                    // cleanup: ask for any leftover recording journals to be
+                    // reported too (best-effort, fire-and-forget).
+                    if (onStaleRecordings) {
+                        void Promise.resolve()
+                            .then(() => onStaleRecordings())
+                            .catch(e => console.error('Failed to notify stale recordings:', e))
+                    }
                 }
 
                 return new Response(JSON.stringify(recordings), {

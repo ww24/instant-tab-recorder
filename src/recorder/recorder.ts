@@ -1,4 +1,4 @@
-import { canEncodeAudio, type Output } from 'mediabunny'
+import { canEncodeAudio, type Output, type StreamTargetChunk } from 'mediabunny'
 import type { VideoFormat, CropRegion, Microphone } from '../configuration'
 import { hasVideo, hasAudio } from '../configuration'
 import type { StartRecording, StartRecordingResponse } from '../message'
@@ -38,7 +38,7 @@ export interface RecordingResult {
 export interface RecorderCallbacks {
     onTabTrackEnded: () => Promise<void>
     onSourceError: (error: Error) => Promise<void>
-    onTick: () => Promise<void>
+    onTick: (info: { startAtMs: number; bytesWritten: number }) => Promise<void>
 }
 
 export class RecordingSession implements OffscreenSession {
@@ -54,6 +54,7 @@ export class RecordingSession implements OffscreenSession {
     private mainFileName = ''
     private mainMimeType = ''
     private tickTimerId?: ReturnType<typeof setInterval>
+    private mainFileSizeBytes = 0
     private currentVideoTrack: MediaStreamTrack | null = null
 
     constructor(
@@ -92,8 +93,16 @@ export class RecordingSession implements OffscreenSession {
             this.mainMimeType = getMimeTypeFromExtension(fileHandle.name)
             const writableStream = await fileHandle.createWritable()
 
-            // Create main output
-            this.mainOutput = this.outputManager.createOutput(writableStream, videoFormat.container)
+            // Create main output. Wrap the writable stream to track the main
+            // file's logical size: the file is locked by createWritable() for
+            // the whole recording, so its size cannot be read back from OPFS
+            // until finalize. StreamTarget chunks carry explicit positions,
+            // so the size is the maximum end offset written.
+            this.mainFileSizeBytes = 0
+            this.mainOutput = this.outputManager.createOutput(
+                this.createCountingWritableStream(writableStream),
+                videoFormat.container,
+            )
 
             // Capture tab media
             const tabMedia = await this.mediaCapture.captureTab(
@@ -181,10 +190,12 @@ export class RecordingSession implements OffscreenSession {
 
             // Start periodic tick
             this.tickTimerId = setInterval(async () => {
-                await this.callbacks.onTick().catch(e => {
-                    console.error('Failed to send recording tick:', e)
-                    sendException(e, { exceptionSource: 'recorder.tick' })
-                })
+                await this.callbacks
+                    .onTick({ startAtMs: this.recordingStartTime, bytesWritten: this.mainFileSizeBytes })
+                    .catch(e => {
+                        console.error('Failed to send recording tick:', e)
+                        sendException(e, { exceptionSource: 'recorder.tick' })
+                    })
             }, 60_000)
 
             return {
@@ -203,6 +214,27 @@ export class RecordingSession implements OffscreenSession {
             this.cleanup()
             throw e
         }
+    }
+
+    /**
+     * Wrap a writable stream so the main file's logical size (the maximum
+     * end offset of all written chunks) is tracked in mainFileSizeBytes
+     * while chunks are forwarded unchanged.
+     */
+    private createCountingWritableStream(underlying: FileSystemWritableFileStream): WritableStream<StreamTargetChunk> {
+        const writer = (underlying as unknown as WritableStream<StreamTargetChunk>).getWriter()
+        return new WritableStream<StreamTargetChunk>({
+            write: async chunk => {
+                this.mainFileSizeBytes = Math.max(this.mainFileSizeBytes, chunk.position + chunk.data.byteLength)
+                await writer.write(chunk)
+            },
+            close: async () => {
+                await writer.close()
+            },
+            abort: async reason => {
+                await writer.abort(reason)
+            },
+        })
     }
 
     async stop(): Promise<RecordingResult | null> {

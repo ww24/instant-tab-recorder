@@ -27,6 +27,7 @@ function createMockDeps(overrides: Partial<ServiceWorkerDeps> = {}): ServiceWork
         resizeWindow: vi.fn().mockResolvedValue(undefined),
         storageSyncSet: vi.fn().mockResolvedValue(undefined),
         claimClients: vi.fn().mockResolvedValue(undefined),
+        fetchSessionBootId: vi.fn().mockResolvedValue('boot-1'),
         ...overrides,
     }
 }
@@ -185,7 +186,7 @@ describe('fetch-config', () => {
             getRemoteConfiguration: vi.fn().mockResolvedValue(remoteConfig),
         })
         const result = handleMessage({ type: 'fetch-config' }, deps)
-        const config = await result!.response
+        const config = (await result!.response) as Configuration | undefined
         expect(config).toBeDefined()
         expect(config?.userId).toBe('test-user')
     })
@@ -406,5 +407,32 @@ describe('handleForwardToOffscreen lifecycle', () => {
         await result!.response
 
         expect(deps.ensureOffscreenDocument).not.toHaveBeenCalled()
+    })
+})
+
+// ---------- fetch-session-boot-id ----------
+
+describe('fetch-session-boot-id', () => {
+    const dummySender = {} as chrome.runtime.MessageSender
+
+    it('returns the boot id from deps as a response', async () => {
+        const deps = createMockDeps()
+        const result = handleMessage({ type: 'fetch-session-boot-id' }, deps)
+        expect(result!.fireAndForget).toBe(false)
+        await expect(result!.response).resolves.toBe('boot-1')
+        expect(deps.fetchSessionBootId).toHaveBeenCalledOnce()
+    })
+
+    it('delivers the boot id through the message listener sendResponse', async () => {
+        const deps = createMockDeps()
+        const onError = vi.fn()
+        const listener = createMessageListener(deps, onError)
+        const sendResponse = vi.fn()
+        const ret = listener({ type: 'fetch-session-boot-id' } as Message, dummySender, sendResponse)
+        expect(ret).toBe(true)
+        await vi.waitFor(() => {
+            expect(sendResponse).toHaveBeenCalledWith('boot-1')
+        })
+        expect(onError).not.toHaveBeenCalled()
     })
 })

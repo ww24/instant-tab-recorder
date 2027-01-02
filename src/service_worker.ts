@@ -15,6 +15,7 @@ import type {
     CancelRecordingMessage,
     SentryEventMessage,
     CloseOffscreenIfIdleMessage,
+    CheckRecordingJournalsMessage,
 } from './message'
 import { TIMER_STOP_CONFIRM_PENDING_KEY, TIMER_STOP_TRIGGER_KEY } from './message'
 import { Configuration, Resolution } from './configuration'
@@ -455,6 +456,29 @@ async function broadcastRecordingState() {
     }
 }
 
+// Boot id of the current extension session. Kept in chrome.storage.session,
+// which survives service worker restarts but is cleared when the extension
+// is reloaded/updated or the browser restarts. The offscreen document asks
+// for it over a message because storage.session is not reliable there.
+const sessionBootIdKey = 'sessionBootId'
+let sessionBootIdPromise: Promise<string> | undefined
+function fetchSessionBootId(): Promise<string> {
+    sessionBootIdPromise ??= (async () => {
+        const stored = await chrome.storage.session.get(sessionBootIdKey)
+        const existing: unknown = stored[sessionBootIdKey]
+        if (typeof existing === 'string') return existing
+        const bootId = crypto.randomUUID()
+        await chrome.storage.session.set({ [sessionBootIdKey]: bootId })
+        return bootId
+    })().catch((e: unknown) => {
+        // Do not cache a rejection for the worker's lifetime: a transient
+        // storage failure must not make every later request fail too.
+        sessionBootIdPromise = undefined
+        throw e
+    })
+    return sessionBootIdPromise
+}
+
 const messageHandlerDeps: ServiceWorkerDeps = {
     getRecordingState,
     setRecordingState,
@@ -474,6 +498,7 @@ const messageHandlerDeps: ServiceWorkerDeps = {
         await createOffscreenDocument()
     },
     sendRuntimeMessage: msg => chrome.runtime.sendMessage(msg),
+    fetchSessionBootId,
 }
 
 chrome.runtime.onMessage.addListener(
@@ -533,8 +558,20 @@ self.addEventListener('fetch', (event: FetchEvent) => {
     if (url.origin === location.origin && url.pathname.startsWith(API_PREFIX)) {
         event.respondWith(
             (async () => {
-                return handleApiRequest(event.request, recordingStorage, await getRecordingState(), recordingDB, msg =>
-                    chrome.runtime.sendMessage(msg),
+                return handleApiRequest(
+                    event.request,
+                    recordingStorage,
+                    await getRecordingState(),
+                    recordingDB,
+                    msg => chrome.runtime.sendMessage(msg),
+                    async () => {
+                        // A stale recording record means a session ended
+                        // without cleanup: make sure the offscreen document
+                        // exists and ask it to report leftover journals.
+                        await createOffscreenDocument()
+                        const msg: CheckRecordingJournalsMessage = { type: 'check-recording-journals' }
+                        await chrome.runtime.sendMessage(msg)
+                    },
                 )
             })(),
         )

@@ -202,6 +202,52 @@ describe('handleApiRequest – recordings-list', () => {
         expect(recordingDB.list).toHaveBeenCalledWith('asc')
     })
 
+    it('notifies onStaleRecordings when a stale recording record is found', async () => {
+        // Use a local copy: the handler downgrades stale records in place,
+        // which must not leak into the shared fixture used by other tests.
+        const staleRecords: RecordingRecord[] = [
+            {
+                recordedAt: 3,
+                mainFilePath: 'video-3.webm',
+                mimeType: 'video/webm',
+                title: 'video-3.webm',
+                status: 'recording',
+                durationMs: null,
+                fileSize: 0,
+                subFiles: [],
+            },
+        ]
+        const recordingDB = createMockRecordingDB({ list: vi.fn().mockResolvedValue(staleRecords) })
+        const storage = createMockStorage()
+        const onStaleRecordings = vi.fn().mockResolvedValue(undefined)
+        const req = new Request('https://ext.example/api/recordings')
+        const res = await handleApiRequest(
+            req,
+            storage,
+            { isRecording: false },
+            recordingDB,
+            undefined,
+            onStaleRecordings,
+        )
+
+        expect(res.status).toBe(200)
+        await vi.waitFor(() => {
+            expect(onStaleRecordings).toHaveBeenCalledOnce()
+        })
+    })
+
+    it('does not notify onStaleRecordings when the recording record is the active one', async () => {
+        const recordingDB = createMockRecordingDB({ list: vi.fn().mockResolvedValue(records) })
+        const storage = createMockStorage()
+        const onStaleRecordings = vi.fn().mockResolvedValue(undefined)
+        const req = new Request('https://ext.example/api/recordings')
+        const res = await handleApiRequest(req, storage, recordingState, recordingDB, undefined, onStaleRecordings)
+
+        expect(res.status).toBe(200)
+        await new Promise(resolve => setTimeout(resolve, 10))
+        expect(onStaleRecordings).not.toHaveBeenCalled()
+    })
+
     it('should get live file size from OPFS .crswap for recording entries', async () => {
         const recordingDB = createMockRecordingDB({ list: vi.fn().mockResolvedValue(records) })
         const swapFile = createFile('x'.repeat(999), 'video-3.webm.crswap', 'video/webm')

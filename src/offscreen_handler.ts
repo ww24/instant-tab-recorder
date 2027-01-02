@@ -10,8 +10,9 @@ import type {
     TimerUpdatedMessage,
 } from './message'
 import type { RecordingConfig, RecordingResult } from './recorder'
-import type { Event, ExceptionMetadata } from './sentry_event'
+import type { Event, ExceptionMetadata, InterruptionReason } from './sentry_event'
 import type { RecordingDB, RecordingRecord } from './recording_db'
+import type { RecordingJournal, RecordingJournalDB } from './recording_journal'
 import { generateThumbnail, NoVideoError } from './thumbnail'
 import type { TranscriptionSession } from './transcription/session'
 import type { TranscriptionModelDownloader } from './transcription/model_downloader'
@@ -45,6 +46,9 @@ export interface OffscreenDeps {
     getLocationHash(): string
     setLocationHash(hash: string): void
     recordingDB: RecordingDB
+    recordingJournal?: RecordingJournalDB
+    getSessionBootId?: () => Promise<string>
+    documentId?: string
     getVideoFile(path: string): Promise<File>
     transcriptionSession?: TranscriptionSession
     transcriptionModelDownloader?: TranscriptionModelDownloader
@@ -60,6 +64,7 @@ export class OffscreenHandler {
     private timerStopAtMs: number | null = null
     private timerRemainingMs: number | null = null
     private currentRecordingStartAtMs: number | null = null
+    private isStartingRecording = false
 
     constructor(private readonly deps: OffscreenDeps) {}
 
@@ -67,7 +72,10 @@ export class OffscreenHandler {
      * Returns true if there are active recording, transcription, summary, or model download tasks.
      */
     isBusy(): boolean {
-        const isRecording = this.currentRecordingStartAtMs !== null || this.deps.getLocationHash() === '#recording'
+        const isRecording =
+            this.currentRecordingStartAtMs !== null ||
+            this.isStartingRecording ||
+            this.deps.getLocationHash() === '#recording'
         const isTranscribing = this.deps.transcriptionSession?.hasActiveTasks() ?? false
         const isDownloading = this.deps.transcriptionModelDownloader?.isDownloading ?? false
         const isSummarizing = this.deps.summarySession?.hasActiveTasks() ?? false
@@ -84,10 +92,30 @@ export class OffscreenHandler {
         }
     }
 
+    /**
+     * Report leftover journals on request (e.g. from the recordings list),
+     * flush the telemetry, then close the document if it is otherwise idle:
+     * the document may have been created solely for this check.
+     */
+    private async handleCheckRecordingJournals(): Promise<void> {
+        try {
+            await this.reportLeftoverJournals()
+        } finally {
+            try {
+                await this.deps.flush()
+            } finally {
+                this.maybeClose()
+            }
+        }
+    }
+
     handleMessage(message: Message): Promise<StartRecordingResponse | void> | null {
         switch (message.type) {
             case 'start-recording':
-                return this.handleStartRecording(message.data, message.trigger)
+                this.isStartingRecording = true
+                return this.handleStartRecording(message.data, message.trigger).finally(() => {
+                    this.isStartingRecording = false
+                })
             case 'stop-recording':
                 return this.handleStopRecording(message.trigger)
             case 'pause-recording':
@@ -105,6 +133,8 @@ export class OffscreenHandler {
             case 'sentry-event':
                 this.deps.sendEvent(message.event)
                 return this.deps.flush()
+            case 'check-recording-journals':
+                return this.handleCheckRecordingJournals()
             case 'preview-control':
                 return this.handlePreviewControl(message.action)
             case 'update-crop-region':
@@ -132,16 +162,66 @@ export class OffscreenHandler {
         return null
     }
 
+    /**
+     * Journals are deleted when a recording stops or is canceled, so any journal
+     * found at the start of a new recording belongs to a session that ended
+     * unexpectedly; report and clean it up.
+     */
+    private reportLeftoverJournalsPromise: Promise<void> | null = null
+
+    private reportLeftoverJournals(): Promise<void> {
+        this.reportLeftoverJournalsPromise ??= this.doReportLeftoverJournals().finally(() => {
+            this.reportLeftoverJournalsPromise = null
+        })
+        return this.reportLeftoverJournalsPromise
+    }
+
+    private async doReportLeftoverJournals(): Promise<void> {
+        const recordingJournal = this.deps.recordingJournal
+        if (!recordingJournal) return
+        try {
+            const journals = await recordingJournal.list()
+            for (const journal of journals) {
+                // Never report the session this document is currently recording
+                if (journal.startAtMs === this.currentRecordingStartAtMs) continue
+                this.deps.sendEvent({
+                    type: 'interrupted_recording',
+                    metrics: {
+                        recording: {
+                            durationSec: (journal.lastHeartbeatAt - journal.startAtMs) / 1000,
+                            filesize: journal.bytesWritten,
+                            interruptionReason: await this.classifyInterruption(journal),
+                        },
+                    },
+                })
+                await recordingJournal.delete(journal.startAtMs)
+            }
+        } catch (e) {
+            console.error('Failed to report leftover recording journals:', e)
+            this.deps.sendException(e, { exceptionSource: 'offscreen.startRecording.reportInterrupted' })
+        }
+    }
+
+    private async getSessionBootIdOrUndefined(): Promise<string | undefined> {
+        try {
+            return await this.deps.getSessionBootId?.()
+        } catch (e) {
+            this.deps.sendException(e, { exceptionSource: 'offscreen.getSessionBootId' })
+            return undefined
+        }
+    }
+
+    private async classifyInterruption(journal: RecordingJournal): Promise<InterruptionReason> {
+        if (journal.sessionBootId == null || journal.documentId == null) return 'unknown'
+        const currentBootId = await this.getSessionBootIdOrUndefined()
+        if (currentBootId == null) return 'unknown'
+        if (journal.sessionBootId !== currentBootId) return 'extension_restarted'
+        return journal.documentId === this.deps.documentId ? 'session_lost' : 'offscreen_closed'
+    }
+
     private async handleStartRecording(data: StartRecording, trigger: StartTrigger): Promise<StartRecordingResponse> {
         const { videoFormat, recordingSize } = this.deps.getRecordingInfo(data.tabSize)
         const config = this.deps.getConfiguration()
-
-        this.deps.sendEvent({
-            type: 'start_recording',
-            tags: {
-                trigger,
-            },
-        })
 
         const response = await this.deps.session.start(data, {
             videoFormat,
@@ -159,6 +239,19 @@ export class OffscreenHandler {
 
         this.deps.setLocationHash('recording')
 
+        // Track the session before the awaits below so that a stop/cancel
+        // landing during startup is visible here (see the guard further down).
+        this.currentRecordingStartAtMs = response.startAtMs
+
+        await this.reportLeftoverJournals()
+
+        this.deps.sendEvent({
+            type: 'start_recording',
+            tags: {
+                trigger,
+            },
+        })
+
         // Mark any leftover "recording" status record as "canceled"
         try {
             await this.deps.recordingDB.markStaleRecordingAsCanceled()
@@ -167,8 +260,14 @@ export class OffscreenHandler {
             this.deps.sendException(e, { exceptionSource: 'offscreen.startRecording.markStaleCanceled' })
         }
 
+        // If the session was stopped/cancelled while startup was in progress,
+        // the stop/cancel handler already cleaned up; do not write an initial
+        // record or journal for the ended session.
+        if (this.currentRecordingStartAtMs !== response.startAtMs) {
+            return response
+        }
+
         // Write initial record to IndexedDB
-        this.currentRecordingStartAtMs = response.startAtMs
         try {
             const record: RecordingRecord = {
                 recordedAt: response.startAtMs,
@@ -186,10 +285,26 @@ export class OffscreenHandler {
             this.deps.sendException(e, { exceptionSource: 'offscreen.startRecording.indexedDB' })
         }
 
+        if (this.deps.recordingJournal) {
+            try {
+                await this.deps.recordingJournal.put({
+                    startAtMs: response.startAtMs,
+                    lastHeartbeatAt: Date.now(),
+                    bytesWritten: 0,
+                    sessionBootId: await this.getSessionBootIdOrUndefined(),
+                    documentId: this.deps.documentId,
+                })
+            } catch (e) {
+                console.error('Failed to write initial recording journal:', e)
+                this.deps.sendException(e, { exceptionSource: 'offscreen.startRecording.journal' })
+            }
+        }
+
         return response
     }
 
     private async handleStopRecording(trigger: Trigger): Promise<void> {
+        const startAtMs = this.currentRecordingStartAtMs
         try {
             const result = await this.deps.session.stop()
             if (result) {
@@ -238,6 +353,17 @@ export class OffscreenHandler {
             console.error(e)
             this.deps.sendException(e, { exceptionSource: 'offscreen.stopRecording' })
         } finally {
+            // Delete the journal even when session.stop() failed: the session
+            // has ended either way, and a leftover journal would be reported
+            // as a silent interruption at the next start.
+            if (startAtMs != null) {
+                try {
+                    await this.deps.recordingJournal?.delete(startAtMs)
+                } catch (e) {
+                    console.error('Failed to delete recording journal:', e)
+                    this.deps.sendException(e, { exceptionSource: 'offscreen.stopRecording.journal' })
+                }
+            }
             this.currentRecordingStartAtMs = null
             this.clearRecordingTimer()
             this.deps.setLocationHash('')
@@ -267,6 +393,12 @@ export class OffscreenHandler {
                 } catch (e) {
                     console.error('Failed to mark cancelled recording as canceled:', e)
                     this.deps.sendException(e, { exceptionSource: 'offscreen.cancelRecording.indexedDB' })
+                }
+                try {
+                    await this.deps.recordingJournal?.delete(this.currentRecordingStartAtMs)
+                } catch (e) {
+                    console.error('Failed to delete recording journal:', e)
+                    this.deps.sendException(e, { exceptionSource: 'offscreen.cancelRecording.journal' })
                 }
                 this.currentRecordingStartAtMs = null
             }
