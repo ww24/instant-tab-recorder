@@ -84,6 +84,20 @@ const session = createRecordingSession(preview, crop, {
 
 const recordingDB = new RecordingDB()
 const recordingJournalDB = new RecordingJournalDB()
+const documentId = crypto.randomUUID()
+let sessionBootIdPromise: Promise<string> | undefined
+function getSessionBootId(): Promise<string> {
+    sessionBootIdPromise ??= (async () => {
+        const key = 'sessionBootId'
+        const stored = await chrome.storage.session.get(key)
+        const existing: unknown = stored[key]
+        if (typeof existing === 'string') return existing
+        const bootId = crypto.randomUUID()
+        await chrome.storage.session.set({ [key]: bootId })
+        return bootId
+    })()
+    return sessionBootIdPromise
+}
 
 const getVideoFile = async (path: string) => {
     const dirHandle = await navigator.storage.getDirectory()
@@ -155,6 +169,8 @@ const handler = new OffscreenHandler({
     },
     recordingDB,
     recordingJournal: recordingJournalDB,
+    getSessionBootId,
+    documentId,
     getVideoFile,
     transcriptionSession,
     transcriptionModelDownloader: modelDownloader,

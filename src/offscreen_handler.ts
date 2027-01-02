@@ -10,9 +10,9 @@ import type {
     TimerUpdatedMessage,
 } from './message'
 import type { RecordingConfig, RecordingResult } from './recorder'
-import type { Event, ExceptionMetadata } from './sentry_event'
+import type { Event, ExceptionMetadata, InterruptionReason } from './sentry_event'
 import type { RecordingDB, RecordingRecord } from './recording_db'
-import type { RecordingJournalDB } from './recording_journal'
+import type { RecordingJournal, RecordingJournalDB } from './recording_journal'
 import { generateThumbnail, NoVideoError } from './thumbnail'
 import type { TranscriptionSession } from './transcription/session'
 import type { TranscriptionModelDownloader } from './transcription/model_downloader'
@@ -47,6 +47,8 @@ export interface OffscreenDeps {
     setLocationHash(hash: string): void
     recordingDB: RecordingDB
     recordingJournal?: RecordingJournalDB
+    getSessionBootId?: () => Promise<string>
+    documentId?: string
     getVideoFile(path: string): Promise<File>
     transcriptionSession?: TranscriptionSession
     transcriptionModelDownloader?: TranscriptionModelDownloader
@@ -151,6 +153,7 @@ export class OffscreenHandler {
                         recording: {
                             durationSec: (journal.lastHeartbeatAt - journal.startAtMs) / 1000,
                             filesize: journal.bytesWritten,
+                            interruptionReason: await this.classifyInterruption(journal),
                         },
                     },
                 })
@@ -160,6 +163,22 @@ export class OffscreenHandler {
             console.error('Failed to report leftover recording journals:', e)
             this.deps.sendException(e, { exceptionSource: 'offscreen.startRecording.reportInterrupted' })
         }
+    }
+
+    private async getSessionBootIdOrUndefined(): Promise<string | undefined> {
+        try {
+            return await this.deps.getSessionBootId?.()
+        } catch {
+            return undefined
+        }
+    }
+
+    private async classifyInterruption(journal: RecordingJournal): Promise<InterruptionReason> {
+        if (journal.sessionBootId == null || journal.documentId == null) return 'unknown'
+        const currentBootId = await this.getSessionBootIdOrUndefined()
+        if (currentBootId == null) return 'unknown'
+        if (journal.sessionBootId !== currentBootId) return 'extension_restarted'
+        return journal.documentId === this.deps.documentId ? 'session_lost' : 'offscreen_closed'
     }
 
     private async handleStartRecording(data: StartRecording, trigger: StartTrigger): Promise<StartRecordingResponse> {
@@ -234,6 +253,8 @@ export class OffscreenHandler {
                     startAtMs: response.startAtMs,
                     lastHeartbeatAt: Date.now(),
                     bytesWritten: 0,
+                    sessionBootId: await this.getSessionBootIdOrUndefined(),
+                    documentId: this.deps.documentId,
                 })
             } catch (e) {
                 console.error('Failed to write initial recording journal:', e)

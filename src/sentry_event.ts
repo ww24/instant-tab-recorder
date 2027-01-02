@@ -48,6 +48,9 @@ export interface UnexpectedStopEvent {
     }
 }
 
+/** Why a recording was interrupted, classified from the journal ids at report time */
+export type InterruptionReason = 'offscreen_closed' | 'session_lost' | 'extension_restarted' | 'unknown'
+
 export interface InterruptedRecordingEvent {
     type: 'interrupted_recording'
     metrics: {
@@ -56,6 +59,8 @@ export interface InterruptedRecordingEvent {
             durationSec: number
             /** Size of the recording swap file in bytes at the last heartbeat */
             filesize: number
+            /** Classification of what took the previous session down */
+            interruptionReason: InterruptionReason
         }
     }
 }

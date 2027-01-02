@@ -9,6 +9,10 @@ export interface RecordingJournal {
     lastHeartbeatAt: number
     /** Size of the recording swap file in bytes at the last heartbeat */
     bytesWritten: number
+    /** Boot id of the extension session (chrome.storage.session) that started the recording */
+    sessionBootId?: string
+    /** Id of the offscreen document instance that started the recording */
+    documentId?: string
 }
 
 function openDB(): Promise<IDBDatabase> {

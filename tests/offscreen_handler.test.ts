@@ -1406,7 +1406,7 @@ describe('recording journal', () => {
 
         expect(deps.sendEvent).toHaveBeenCalledWith({
             type: 'interrupted_recording',
-            metrics: { recording: { durationSec: 60, filesize: 777 } },
+            metrics: { recording: { durationSec: 60, filesize: 777, interruptionReason: 'unknown' } },
         })
         expect(recordingJournal.delete).toHaveBeenCalledWith(500)
         expect((recordingJournal.delete as Mock).mock.invocationCallOrder[0]).toBeLessThan(
@@ -1424,6 +1424,82 @@ describe('recording journal', () => {
 
         expect(deps.sendEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'interrupted_recording' }))
         expect(recordingJournal.delete).not.toHaveBeenCalled()
+    })
+
+    it('writes the session boot id and document id into the journal', async () => {
+        const recordingJournal = createMockRecordingJournal()
+        const deps = createMockDeps({
+            recordingJournal,
+            getSessionBootId: () => Promise.resolve('boot-1'),
+            documentId: 'doc-1',
+        })
+        const handler = new OffscreenHandler(deps)
+
+        await handler.handleMessage(startMessage)
+
+        expect(recordingJournal.put).toHaveBeenCalledWith(
+            expect.objectContaining({ sessionBootId: 'boot-1', documentId: 'doc-1' }),
+        )
+    })
+
+    it('classifies an interruption as offscreen_closed when only the document changed', async () => {
+        const recordingJournal = createMockRecordingJournal()
+        ;(recordingJournal.list as Mock).mockResolvedValue([
+            { startAtMs: 500, lastHeartbeatAt: 60500, bytesWritten: 777, sessionBootId: 'boot-1', documentId: 'doc-1' },
+        ])
+        const deps = createMockDeps({
+            recordingJournal,
+            getSessionBootId: () => Promise.resolve('boot-1'),
+            documentId: 'doc-2',
+        })
+        const handler = new OffscreenHandler(deps)
+
+        await handler.handleMessage(startMessage)
+
+        expect(deps.sendEvent).toHaveBeenCalledWith({
+            type: 'interrupted_recording',
+            metrics: { recording: { durationSec: 60, filesize: 777, interruptionReason: 'offscreen_closed' } },
+        })
+    })
+
+    it('classifies an interruption as session_lost when the same document reports it', async () => {
+        const recordingJournal = createMockRecordingJournal()
+        ;(recordingJournal.list as Mock).mockResolvedValue([
+            { startAtMs: 500, lastHeartbeatAt: 60500, bytesWritten: 777, sessionBootId: 'boot-1', documentId: 'doc-1' },
+        ])
+        const deps = createMockDeps({
+            recordingJournal,
+            getSessionBootId: () => Promise.resolve('boot-1'),
+            documentId: 'doc-1',
+        })
+        const handler = new OffscreenHandler(deps)
+
+        await handler.handleMessage(startMessage)
+
+        expect(deps.sendEvent).toHaveBeenCalledWith({
+            type: 'interrupted_recording',
+            metrics: { recording: { durationSec: 60, filesize: 777, interruptionReason: 'session_lost' } },
+        })
+    })
+
+    it('classifies an interruption as extension_restarted when the boot id changed', async () => {
+        const recordingJournal = createMockRecordingJournal()
+        ;(recordingJournal.list as Mock).mockResolvedValue([
+            { startAtMs: 500, lastHeartbeatAt: 60500, bytesWritten: 777, sessionBootId: 'boot-1', documentId: 'doc-1' },
+        ])
+        const deps = createMockDeps({
+            recordingJournal,
+            getSessionBootId: () => Promise.resolve('boot-2'),
+            documentId: 'doc-2',
+        })
+        const handler = new OffscreenHandler(deps)
+
+        await handler.handleMessage(startMessage)
+
+        expect(deps.sendEvent).toHaveBeenCalledWith({
+            type: 'interrupted_recording',
+            metrics: { recording: { durationSec: 60, filesize: 777, interruptionReason: 'extension_restarted' } },
+        })
     })
 
     it('deletes the journal on stop-recording', async () => {
