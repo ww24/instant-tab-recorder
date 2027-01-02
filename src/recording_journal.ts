@@ -59,6 +59,8 @@ export class RecordingJournalDB {
      * Unlike put(), this never creates an entry, so a heartbeat that lands
      * after the journal was deleted (stop/cancel) cannot resurrect it.
      * Resolves true when an entry was updated, false when none existed.
+     * The update is merged onto the stored record so fields the heartbeat
+     * does not carry (such as sessionBootId and documentId) are preserved.
      */
     async updateIfExists(journal: RecordingJournal): Promise<boolean> {
         const db = await this.getDB()
@@ -69,7 +71,7 @@ export class RecordingJournalDB {
             let updated = false
             request.addEventListener('success', () => {
                 if (request.result !== undefined) {
-                    store.put(journal)
+                    store.put({ ...(request.result as RecordingJournal), ...journal })
                     updated = true
                 }
             })

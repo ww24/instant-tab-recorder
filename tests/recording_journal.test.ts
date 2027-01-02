@@ -355,4 +355,29 @@ describe('RecordingJournalDB', () => {
         expect(updated).toBe(false)
         expect(await db.get(2000)).toBeUndefined()
     })
+
+    it('updateIfExists() preserves stored fields that the update does not carry', async () => {
+        await db.put({
+            startAtMs: 1000,
+            lastHeartbeatAt: 1000,
+            bytesWritten: 0,
+            sessionBootId: 'boot-1',
+            documentId: 'doc-1',
+        })
+
+        const updated = await db.updateIfExists({
+            startAtMs: 1000,
+            lastHeartbeatAt: 61_000,
+            bytesWritten: 2048,
+        })
+
+        expect(updated).toBe(true)
+        expect(await db.get(1000)).toEqual({
+            startAtMs: 1000,
+            lastHeartbeatAt: 61_000,
+            bytesWritten: 2048,
+            sessionBootId: 'boot-1',
+            documentId: 'doc-1',
+        })
+    })
 })
